@@ -63,6 +63,11 @@ Expected status of a GET for each user kind. Source of truth: `tests/security/te
 | `/student/` | 302 | 200 | 200 | 403 | 403 | 403 |
 | `/professor/` | 302 | 403 | 403 | 200 | 200 | 403 |
 | `/staff/` | 302 | 403 | 403 | 403 | 403 | 200 |
+| `/today/` | 302 | 200 | 200 | 200 | 200 | 403 |
+| `/timetable/` | 302 | 200 | 200 | 200 | 200 | 403 |
+| `/campus/` | 302 | 200 | 200 | 200 | 200 | 200 |
+| `/campus/buildings/<id>/floors/<n>/` | 302 | 200 | 200 | 200 | 200 | 200 |
+| `/campus/rooms/<id>/` | 302 | 200 | 200 | 200 | 200 | 200 |
 | `/accounts/login/` | 200 | 302 | 302 | 302 | 302 | 302 |
 | `/accounts/logout/` (POST only) | 405 | 405 | 405 | 405 | 405 | 405 |
 | `/accounts/mfa/` | 302 | 200 | 200 | 200 | 200 | 200 |
@@ -74,6 +79,8 @@ Expected status of a GET for each user kind. Source of truth: `tests/security/te
 | `/accounts/password-reset/sent/` | 200 | 200 | 200 | 200 | 200 | 200 |
 | `/accounts/password-reset/<uid>/<token>/` | 200 | 200 | 200 | 200 | 200 | 200 |
 | `/accounts/password-reset/complete/` | 200 | 200 | 200 | 200 | 200 | 200 |
+
+Timetable pages (M4): `TimetableSlot.objects.visible_to(user)` is the only way they read lessons (a student's enrolled courses, a professor's own courses, nothing for anyone else), so a student never gets another student's lessons even by changing query parameters (`tests/security/test_timetable_isolation.py`). The campus map and room pages are open to every signed-in user on purpose: rooms are campus information, and those pages show no lessons, courses or people.
 
 ### Audit log
 - Append-only `AuditLog`: actor, action, target, before, after, IP, time. Refused three ways: the model's `save`/`delete`, the queryset's `update`/`delete` (so `bulk_update` too), and a Postgres trigger that rejects `UPDATE`/`DELETE` even from raw SQL. There is no admin site. Users with audit entries can't be deleted (deactivate them instead).

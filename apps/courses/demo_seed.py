@@ -82,15 +82,21 @@ def _campus() -> list[Room]:
     rooms = []
     for building_name, specs in BUILDINGS.items():
         building, _ = Building.objects.get_or_create(name=building_name)
-        for index, (code, floor, capacity) in enumerate(specs):
+        per_floor: dict[int, int] = {}
+        for code, floor, capacity in specs:
+            pin_index = per_floor.get(floor, 0)
+            per_floor[floor] = pin_index + 1
+            pin_column = pin_index // 2  # two rooms (above and below the corridor) per column
             room, _ = Room.objects.get_or_create(
                 building=building,
                 code=code,
                 defaults={
                     "floor": floor,
                     "capacity": capacity,
-                    "map_x": 15 + 23 * (index % 4),  # a simple grid until real floor plans
-                    "map_y": 25 + 35 * (floor - 1),
+                    "map_x": min(
+                        14 + 24 * pin_column, 90
+                    ),  # rooms sit along a corridor at mid-height
+                    "map_y": 24 if pin_index % 2 == 0 else 76,
                 },
             )
             rooms.append(room)

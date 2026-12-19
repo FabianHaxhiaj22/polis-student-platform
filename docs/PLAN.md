@@ -67,7 +67,7 @@ Each ends in merged PRs to `dev` with tests, green CI and an automated review (`
 | M1 | **Done 2026-12-19** (PR #2). Auth and roles: custom User, Argon2id, login/logout, password reset (console email), axes lockout, permission helper, AuditLog | Tests prove each role is blocked from the others' pages |
 | M2 | **Done 2026-12-19** (PR #5 and the recovery-codes PR). MFA: TOTP setup with QR, hashed recovery codes, required for professors and admins | A professor can't reach any page without MFA |
 | M3 | **Done 2026-12-19.** Data model and seed: all tables, `CourseSource` adapter, `seed_demo` | `seed_demo` runs twice without duplicates |
-| M4 | Today, timetable, map | A seeded student sees only their own lessons |
+| M4 | **Built 2026-12-19** (PR pending Erdiona's browser test). Today, timetable, map | A seeded student sees only their own lessons |
 | M5 | Courses, materials, announcements, storage with signed URLs | A non-enrolled student gets 403 on a material link |
 | M6 | Grades: entry, view, audit with old/new value | All IDOR tests fail safely |
 | M7 | Staff pages: users, rooms, timetable, audit log viewer with filters | Every staff page is in the access matrix and admin-only |
@@ -124,3 +124,4 @@ Work is tracked in GitHub Issues with one GitHub milestone per M-step; each issu
 - 2026-12-19 (M3): Grades are created and changed only through `apps/grades/services.record_grade`, which writes the audit row.
 - 2026-12-19 (M3): The demo seed uses placeholder building, room and programme names (`apps/courses/sources/seed.py`) until Erdiona's real ones arrive. Rows are matched by name, so renaming them needs an empty demo database (`docker compose down -v`), not just a re-run.
 - 2026-12-19 (M3): Demo seed size: 2 buildings, 15 rooms, 3 programmes, 12 courses, 6 professors, 40 students. Only the three demo accounts can log in.
+- 2026-12-19 (M4): Today and weekly timetable are for students and professors only; admins get 403 (their timetable tools are M7). The campus map and room pages are open to every signed-in user and show no lessons or people. Floor plans are drawn as inline SVG from the room pins (no image files, no map service). `time-machine` added as a dev dependency to freeze "today" in tests (named in `.claude/rules/tests.md`). Real Polis building, room and programme names are still placeholders in `apps/courses/sources/seed.py`; to be swapped in when supplied.
