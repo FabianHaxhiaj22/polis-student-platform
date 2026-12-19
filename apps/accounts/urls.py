@@ -15,6 +15,11 @@ urlpatterns = [
     path("mfa/setup/", mfa_pending_view(views.mfa_setup), name="mfa_setup"),
     path("mfa/verify/", mfa_pending_view(views.mfa_verify), name="mfa_verify"),
     path(
+        "mfa/recovery-codes/",
+        login_required_view(views.mfa_recovery_codes),
+        name="mfa_recovery_codes",
+    ),
+    path(
         "password-reset/",
         public_view(views.PasswordResetView.as_view()),
         name="password_reset",

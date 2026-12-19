@@ -4,12 +4,12 @@ Policies are applied in urls.py. Login/logout/failure/lockout audit entries come
 signal receivers in signals.py; password-reset entries are written here.
 """
 
-from django.contrib import messages
 from django.contrib.auth import logout
 from django.contrib.auth import views as auth_views
 from django.http import HttpRequest, HttpResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse, reverse_lazy
+from django.utils.cache import add_never_cache_headers
 from django.utils.translation import gettext as _
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods, require_safe
@@ -17,7 +17,7 @@ from django.views.decorators.http import require_http_methods, require_safe
 from apps.core.audit import AuditAction, log_event
 
 from . import mfa
-from .forms import EmailAuthenticationForm, MFACodeForm
+from .forms import EmailAuthenticationForm, MFACodeForm, MFAVerifyForm
 from .models import User, normalize_email_address
 
 
@@ -97,8 +97,8 @@ def mfa_setup(request: HttpRequest) -> HttpResponse:
     form = MFACodeForm(request.POST or None)
     if request.method == "POST" and form.is_valid():
         if mfa.confirm_setup(request, device, form.cleaned_data["code"]):
-            messages.success(request, _("Two-step login is on."))
-            return redirect(mfa.safe_next(request))
+            codes = mfa.issue_recovery_codes(request, reason="setup")
+            return _show_recovery_codes(request, codes, _("Two-step login is on."))
         form.add_error(
             "code", _("That code didn't match. Check the time on your phone and try again.")
         )
@@ -129,7 +129,7 @@ def mfa_verify(request: HttpRequest) -> HttpResponse:
     if mfa.locked_until(device) is not None:
         logout(request)
         return render(request, "accounts/mfa_locked.html", status=429)
-    form = MFACodeForm(request.POST or None)
+    form = MFAVerifyForm(request.POST or None)
     if request.method == "POST" and form.is_valid():
         result = mfa.verify_code(request, device, form.cleaned_data["code"])
         if result is mfa.VerifyResult.OK:
@@ -151,5 +151,46 @@ def mfa_overview(request: HttpRequest) -> HttpResponse:
     return render(
         request,
         "accounts/mfa_overview.html",
-        {"enabled": mfa.confirmed_device(user) is not None, "required": mfa.mfa_required(user)},
+        {
+            "enabled": mfa.confirmed_device(user) is not None,
+            "required": mfa.mfa_required(user),
+            "remaining_codes": mfa.remaining_recovery_codes(user),
+        },
     )
+
+
+@require_http_methods(["GET", "POST"])
+@never_cache
+def mfa_recovery_codes(request: HttpRequest) -> HttpResponse:
+    """New recovery codes, after a fresh code from the authenticator app (not a recovery code,
+    so a leaked recovery code can't be turned into ten)."""
+    device = mfa.confirmed_device(request.user)
+    if device is None:
+        return redirect("accounts:mfa_setup")
+    form = MFACodeForm(request.POST or None)
+    if request.method == "POST" and form.is_valid():
+        result = mfa.verify_code(request, device, form.cleaned_data["code"], allow_recovery=False)
+        if result is mfa.VerifyResult.OK:
+            codes = mfa.issue_recovery_codes(request, reason="regenerated")
+            return _show_recovery_codes(
+                request, codes, _("Your old recovery codes no longer work.")
+            )
+        if result is mfa.VerifyResult.LOCKED:
+            return render(request, "accounts/mfa_locked.html", status=429)
+        if result is mfa.VerifyResult.THROTTLED:
+            form.add_error("code", _("Too many tries. Wait a few seconds, then try again."))
+        else:
+            form.add_error("code", _("That code didn't match. Try the newest code in your app."))
+    return render(request, "accounts/mfa_recovery_codes_form.html", {"form": form})
+
+
+def _show_recovery_codes(request: HttpRequest, codes: list[str], notice: str) -> HttpResponse:
+    """The only time the plain codes are shown. Rendered straight from the POST, never stored
+    in the session, and never cached."""
+    response = render(
+        request,
+        "accounts/mfa_recovery_codes.html",
+        {"codes": codes, "notice": notice, "next": mfa.safe_next(request)},
+    )
+    add_never_cache_headers(response)
+    return response

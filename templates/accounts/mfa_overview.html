@@ -7,6 +7,9 @@
   {% if enabled %}
   <p class="text-sm">{% translate "Two-step login is on. At each login you enter a code from your authenticator app." %}</p>
   {% if required %}<p class="mt-2 text-sm text-slate-600">{% translate "Your role requires it, so it can't be turned off." %}</p>{% endif %}
+  <h2 class="mb-2 mt-6 text-lg font-semibold">{% translate "Recovery codes" %}</h2>
+  <p class="mb-3 text-sm">{% blocktranslate count counter=remaining_codes %}You have {{ counter }} unused recovery code left.{% plural %}You have {{ counter }} unused recovery codes left.{% endblocktranslate %}</p>
+  <a href="{% url 'accounts:mfa_recovery_codes' %}" class="text-sm text-sky-800 underline">{% translate "Make new recovery codes" %}</a>
   {% else %}
   <p class="mb-4 text-sm">{% translate "Two-step login is off. Turning it on protects your account even if someone learns your password." %}</p>
   <a href="{% url 'accounts:mfa_setup' %}" class="inline-block rounded-lg bg-sky-700 px-4 py-2 font-medium text-white hover:bg-sky-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-600 focus-visible:ring-offset-2">{% translate "Set up two-step login" %}</a>

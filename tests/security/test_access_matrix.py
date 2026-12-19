@@ -60,6 +60,11 @@ MATRIX: dict[str, tuple[dict[str, str], dict[str, int]]] = {
         {},
         {ANON: 302, STU: 302, OSTU: 302, PROF: 302, OPROF: 302, ADM: 302},
     ),
+    # Needs MFA set up: students without it are sent to setup.
+    "accounts:mfa_recovery_codes": (
+        {},
+        {ANON: 302, STU: 302, OSTU: 302, PROF: 200, OPROF: 200, ADM: 200},
+    ),
     "accounts:password_reset": (
         {},
         {ANON: 200, STU: 200, OSTU: 200, PROF: 200, OPROF: 200, ADM: 200},

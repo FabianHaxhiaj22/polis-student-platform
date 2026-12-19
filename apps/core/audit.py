@@ -30,6 +30,8 @@ class AuditAction(StrEnum):
     MFA_VERIFIED = "mfa.verified"
     MFA_FAILED = "mfa.failed"
     MFA_LOCKED = "mfa.locked"
+    RECOVERY_CODES_CREATED = "mfa.recovery_codes_created"
+    RECOVERY_CODE_USED = "mfa.recovery_code_used"
 
 
 def client_ip(request: HttpRequest | None) -> str | None:
