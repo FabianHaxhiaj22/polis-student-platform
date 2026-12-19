@@ -26,25 +26,58 @@ Email the maintainers privately (addresses in the README) or open a GitHub priva
 
 ### Authentication
 - Passwords hashed with Argon2id (`PASSWORD_HASHERS` puts `Argon2PasswordHasher` first). Minimum length 12, checked against Django's common-password list. No composition rules.
-- django-axes: lock account+IP after 5 failed logins for 15 minutes. Login errors never reveal whether an account exists.
+- django-axes: lock email+IP after 5 failed logins for 15 minutes (HTTP 429, generic page); a successful login resets the count. Emails are compared case-insensitively. Login errors never reveal whether an account exists or is inactive.
+- Client IPs (lockouts and audit log) come from `apps/core/client_ip.py`. With `DJANGO_PROXY_COUNT=0` it uses `REMOTE_ADDR` and ignores `X-Forwarded-For`. With N proxies, each appending one entry, it takes the N-th entry from the right; anything further left was written by the client and is never trusted. If there are fewer than N entries it records no IP rather than guessing. Check the count against the real proxy chain on each host (Caddy/Nginx: 1; Render: confirm at M8).
 - Password reset links are single-use and expire (Django's token generator, `PASSWORD_RESET_TIMEOUT` = 1 hour). The reset form gives the same response for unknown emails.
 
 ### MFA
-- TOTP via django-otp; works offline. Never SMS.
-- Optional for students, required for professors and admins: middleware sends them to MFA setup/verify before any other page.
-- 10 one-time recovery codes, stored hashed, shown once. Admin MFA reset is audit logged.
+- TOTP via django-otp; works offline. Never SMS. The QR code is drawn on our server (`qrcode`, SVG); the secret never leaves it except to the user's own browser. Setup and code pages are `never_cache`.
+- Optional for students, required for professors and admins (and for students who switched it on). Enforced in the permission helper (`check_access`), so every view gets it: a signed-in user who hasn't entered a code this session is redirected to MFA setup (no authenticator yet) or the code page from every page except public ones, logout, and the two MFA steps (`mfa_pending_view`). A meta-test walks every URL as a professor and admin without MFA, and as users with MFA but no code this session; another checks that only the two MFA steps are exempt.
+- Setup turns MFA on only after a code from the new secret is entered. The secret belongs to the session that opened setup: another session starting setup gets a fresh secret and deletes the old one, so a secret copied by someone with only the password can never be confirmed by the real user. Once MFA is on, the setup page never shows a new secret to a session that hasn't entered a code, so a stolen password can't replace the user's authenticator.
+- Session key rotated again after a right code (as at password login). A code can be used only once (django-otp's `last_t`), and only within ±30 seconds. Codes are checked with the device row locked (`SELECT ... FOR UPDATE`), so parallel requests can't use one code twice or slip past the throttle and lock checks together.
+- Wrong codes: django-otp waits 1, 2, 4, 8 ... seconds between tries per authenticator. After 5 wrong codes in a row the session ends and MFA is locked. Each lock is an `mfa.locked` row in the insert-only audit log, and the lock length doubles with every lock in the 24 hours before it (15, 30, 60 minutes ... up to 24 hours). A lock's length is fixed when it starts, so older locks ageing out don't shorten it. That keeps guessing to roughly 35 codes a day at most, while one typo after a lock never locks again. Logging in again resets nothing, and a right code is refused during a lock.
+- Recovery codes: 10 one-time codes of 50 random bits each, made at setup and on request. They are shown once (never cached, never stored in the session) and kept only as SHA-256 hashes. One works on the code page in place of a TOTP code; a conditional update makes each work once, even under parallel requests; wrong ones count towards the same throttle and lock. Making new codes needs a fresh authenticator code (a recovery code won't do) and cancels the old ones. Use and creation are audited.
+- Admin MFA reset (`/staff/users/mfa-reset/`, admin only, not your own account; or `manage.py reset_mfa <email>` on the server): deletes the authenticator and recovery codes, lifts the MFA lock and the password lockout for that email, and writes one `mfa.reset` audit row. The audit log stays insert-only: the lock check just ignores lock rows older than the newest reset. Every open session of that user stops counting as MFA-verified.
+- Demo accounts (`create_demo_accounts`, `DEMO_MODE` only): the professor's and admin's authenticator secret and recovery codes are printed once in the terminal.
 
 ### Sessions and cookies
 - Server-side Django sessions. `SESSION_COOKIE_SECURE`, `SESSION_COOKIE_HTTPONLY`, `SESSION_COOKIE_SAMESITE="Lax"`, `CSRF_COOKIE_SECURE`.
-- Session key rotated on login (Django default) and on privilege change. Idle timeout 30 minutes.
+- Session key rotated on login (Django default) and on privilege change. Idle timeout 30 minutes (`SESSION_COOKIE_AGE` with `SESSION_SAVE_EVERY_REQUEST`), and sessions end when the browser closes.
 
 ### Authorization (RBAC + ownership)
 - Three roles: student, professor, admin. One permission helper in `apps/core/permissions.py`; no role checks elsewhere.
 - Deny by default. Every queryset scoped to the requester; objects fetched with `get_object_or_404` on the scoped queryset.
 - Proven by the access-matrix test (every URL x six user types) and IDOR tests. CI fails if a URL has no matrix row.
+- Policies: `@public_view`, `@login_required_view`, `@role_required(...)` / `RoleRequiredMixin`. Anonymous users are redirected to login (302); a signed-in user with the wrong role gets 403.
+- `DenyByDefaultMiddleware` re-checks every view's policy before it runs, and returns 403 for any view without one, even for admins. So a class-based view whose mixin doesn't run (wrong base order, overridden `dispatch`) still can't be reached. `RoleRequiredMixin` also refuses, at import time, to be placed after `View`.
+- There is no Django admin site and no `is_staff`/`is_superuser`: the `role` field is the only source of authority.
+
+### Access matrix
+
+Expected status of a GET for each user kind. Source of truth: `tests/security/test_access_matrix.py`; keep this table in step with it. 302 for anonymous users always means "redirect to login". Professors and admins are shown after their MFA code; before it, every row except health, login, logout, password reset and the two MFA steps is a 302 to MFA. "Other student" and "other professor" matter once objects have owners (M3 onwards).
+
+| URL | Anonymous | Student | Other student | Professor | Other professor | Admin |
+|---|---|---|---|---|---|---|
+| `/health/` | 200 | 200 | 200 | 200 | 200 | 200 |
+| `/` (to own dashboard) | 302 | 302 | 302 | 302 | 302 | 302 |
+| `/student/` | 302 | 200 | 200 | 403 | 403 | 403 |
+| `/professor/` | 302 | 403 | 403 | 200 | 200 | 403 |
+| `/staff/` | 302 | 403 | 403 | 403 | 403 | 200 |
+| `/accounts/login/` | 200 | 302 | 302 | 302 | 302 | 302 |
+| `/accounts/logout/` (POST only) | 405 | 405 | 405 | 405 | 405 | 405 |
+| `/accounts/mfa/` | 302 | 200 | 200 | 200 | 200 | 200 |
+| `/accounts/mfa/setup/` (302 once MFA is on) | 302 | 200 | 200 | 302 | 302 | 302 |
+| `/accounts/mfa/verify/` (302 when already verified or no MFA) | 302 | 302 | 302 | 302 | 302 | 302 |
+| `/accounts/mfa/recovery-codes/` (302 without MFA) | 302 | 302 | 302 | 200 | 200 | 200 |
+| `/staff/users/mfa-reset/` | 302 | 403 | 403 | 403 | 403 | 200 |
+| `/accounts/password-reset/` | 200 | 200 | 200 | 200 | 200 | 200 |
+| `/accounts/password-reset/sent/` | 200 | 200 | 200 | 200 | 200 | 200 |
+| `/accounts/password-reset/<uid>/<token>/` | 200 | 200 | 200 | 200 | 200 | 200 |
+| `/accounts/password-reset/complete/` | 200 | 200 | 200 | 200 | 200 | 200 |
 
 ### Audit log
-- Append-only `AuditLog`: actor, action, target, before, after, IP, time. Model refuses update/delete; no admin edit permission.
+- Append-only `AuditLog`: actor, action, target, before, after, IP, time. Refused three ways: the model's `save`/`delete`, the queryset's `update`/`delete` (so `bulk_update` too), and a Postgres trigger that rejects `UPDATE`/`DELETE` even from raw SQL. There is no admin site. Users with audit entries can't be deleted (deactivate them instead).
+- Implemented in M1: login, logout, failed login, lockout (once per lockout, not per refused attempt), password reset requested, password reset completed, demo account created/updated (`create_demo_accounts`). M2: MFA turned on, right code, wrong code (with the failure count), MFA lock (once per lock), recovery codes created, recovery code used, MFA reset (who, whom, web or terminal). Failed logins record the matching account (if any), never the typed text.
 - Logged: login success/failure, lockouts, MFA enable/disable/reset, password reset, grade create/edit, role change, user create/deactivate, file upload/delete.
 - Never logs passwords, TOTP codes, recovery codes or session ids.
 
@@ -89,12 +122,23 @@ Map each category of the current OWASP Top 10 (check https://owasp.org/Top10/ fo
 | Security Misconfiguration | `check --deploy`, headers, CSP, DEBUG off | settings | | |
 | Vulnerable Components | pip-audit, Dependabot | CI | | |
 | Identification & Authentication Failures | axes lockout, MFA, session rotation | `apps/accounts/` | auth tests | |
-| Software & Data Integrity Failures | Pinned deps (`uv.lock`), protected branches, reviewed PRs | | | |
+| Software & Data Integrity Failures | Pinned deps (`uv.lock`), protected branches (PR + CI required, no force-push, no admin bypass), automated `/code-review` and `/security-review` before each merge | | | |
 | Logging & Monitoring Failures | Audit log, login failure logging | `apps/core/audit.py` | audit tests | |
 | SSRF / other | No server-side fetching of user-supplied URLs | | | |
 
 ## Known limitations
 
+- The TOTP secret is stored readable in the database (django-otp's `TOTPDevice.key`), so anyone who can read the database could copy every user's authenticator. Encrypting it at rest is an M8 hardening item; database access is already limited to the app (see "Data").
+- While a professor or admin hasn't set up MFA yet, their password alone is enough to set it up. A new account's first login should happen soon after it is created; admins can reset MFA if in doubt.
+- Someone who has a professor's or admin's password can lock that user's MFA again and again (the locks grow longer, up to 24 hours), keeping them out. An admin reset lifts a lock early. Before the user has set up MFA, the same person can also keep restarting setup, which replaces the user's half-finished secret. The lock protects against guessing; the remedy is a password reset, which ends the attacker's access. Alerting the user when a lock happens is an M8 item.
+- The admin MFA reset asks for no extra code beyond the admin's own MFA session, so someone at an unlocked admin browser can reset other users. It doesn't end the target's password sessions, so anyone holding one can set up the next authenticator. For a student with optional MFA the reset turns MFA off, so a session waiting at the code page gets straight in. Reset a password too if an account may be compromised. Review at M8.
+- Opening the setup page (a GET) stores a not-yet-confirmed secret, at most one per user (each new setup replaces it).
+- The QR code is an `<img>` with a `data:` URI. A Content-Security-Policy added later (M8) must allow `img-src 'self' data:`.
 - Free demo hosting is outside Albania and is used only with synthetic data.
 - No penetration test by an independent party yet.
 - Single-professor courses in v1; co-teaching permissions are not designed yet.
+- Password-reset requests aren't throttled yet, and with a real SMTP server the response for a known email can be measurably slower (the email is sent during the request). Planned for M8: throttle reset requests per IP and email, and send mail outside the request.
+- Failed logins write one audit row each, so a scripted attacker can grow the insert-only table. Planned for M8 with request throttling at the proxy.
+- `DEMO_MODE` defaults to off in production settings, but local `docker compose` turns it on so the stack starts as a demo. A real install that uses compose must set `DEMO_MODE=False` (INSTALL.md at M9). While it is on, every page shows the DEMO badge and `check --deploy` warns (`core.W001`). The documented `create_demo_accounts` command line puts the demo password in shell history; acceptable for a demo-only password, revisit at M9.
+- Code review is automated (`/code-review`, `/security-review`) because neither maintainer reads code. GitHub doesn't enforce it: with 0 required approvals, anyone with Write access can merge a PR once CI is green. The safeguard is the written process in CLAUDE.md plus the review-summary comment on every PR.
+- The audit trigger can be dropped by the database role that owns the table. On-premises, run the app as a role that doesn't own the tables (documented at M9 in `deploy/INSTALL.md`). `TRUNCATE` isn't blocked, so test databases can be flushed.

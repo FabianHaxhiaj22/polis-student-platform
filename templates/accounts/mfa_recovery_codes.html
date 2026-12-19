@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% load i18n %}
+{% block title %}{% translate "Your recovery codes" %} · {% translate "Polis Student Platform" %}{% endblock %}
+{% block content %}
+<section class="mx-auto max-w-md rounded-2xl border border-slate-200 bg-white p-8 shadow-sm">
+  <p class="mb-4 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900" role="status">{{ notice }}</p>
+  <h1 class="mb-3 text-2xl font-semibold tracking-tight">{% translate "Your recovery codes" %}</h1>
+  <p class="mb-4 text-sm text-slate-700">{% translate "If you lose your phone, each of these codes lets you log in once instead of a code from the app. Save them somewhere safe now, for example in a password manager or on paper. They won't be shown again." %}</p>
+  <ul class="mb-6 grid grid-cols-2 gap-2 rounded-lg bg-slate-100 p-4 font-mono text-sm tracking-wider" aria-label="{% translate 'Recovery codes' %}">
+    {% for code in codes %}<li>{{ code }}</li>{% endfor %}
+  </ul>
+  <a href="{{ next }}" class="block rounded-lg bg-sky-700 px-4 py-2 text-center font-medium text-white hover:bg-sky-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-600 focus-visible:ring-offset-2">{% translate "I have saved them, continue" %}</a>
+</section>
+{% endblock %}

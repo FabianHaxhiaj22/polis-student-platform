@@ -2,7 +2,7 @@
 
 A secure, self-hostable web platform for Polis University. Students see today's lessons, their timetable, where each room is on a campus map, course materials and their own grades. Professors post materials and announcements and enter grades. Admins manage users, rooms and timetables.
 
-**Status:** M0 (kickoff). The app is an empty Django project with a health page. See [docs/PLAN.md](docs/PLAN.md) for the milestones.
+**Status:** M1 (auth and roles): email login, password reset, lockout, role-based access and an insert-only audit log. No features yet. See [docs/PLAN.md](docs/PLAN.md) for the milestones.
 
 Everything in this repository and in the demo is synthetic data. No real student data, ever.
 
@@ -29,6 +29,8 @@ cp .env.example .env            # then edit DJANGO_SECRET_KEY
 uv run pre-commit install
 docker compose up -d db         # Postgres only, on 127.0.0.1:5432
 uv run python manage.py migrate
+uv run python manage.py createsuperuser   # admin-role account, synthetic details only
+DEMO_PASSWORD='<choose one>' uv run python manage.py create_demo_accounts   # 3 demo logins
 uv run python manage.py runserver
 ```
 

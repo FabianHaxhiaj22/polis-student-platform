@@ -5,16 +5,20 @@ description = "Secure, self-hostable student platform for Polis University: time
 license = "MIT"
 requires-python = ">=3.12"
 dependencies = [
-    "django~=6.1.4",
+    "django[argon2]~=6.1.4",
     "django-environ>=0.14.0",
     "gunicorn>=27.0.1",
     "psycopg[binary]>=3.3.10",
     "whitenoise>=6.12.0",
+    "django-axes~=9.1",
+    "django-otp>=1.8.1",
+    "qrcode>=8.3",
 ]
 
 [dependency-groups]
 dev = [
     "bandit>=1.9.4",
+    "factory-boy>=3.3.3",
     "pip-audit>=2.10.1",
     "pre-commit>=4.7.0",
     "pytest>=9.2.0",
@@ -35,7 +39,7 @@ extend-exclude = ["apps/*/migrations"]
 select = ["E", "W", "F", "I", "B", "UP", "DJ", "S", "SIM", "RUF"]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S101"]
+"tests/**" = ["S101", "S105", "S106"]  # asserts and dummy test passwords
 
 [tool.pytest.ini_options]
 DJANGO_SETTINGS_MODULE = "config.settings.test"
