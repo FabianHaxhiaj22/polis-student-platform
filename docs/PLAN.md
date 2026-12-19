@@ -67,12 +67,12 @@ Each ends in merged PRs to `dev` with tests, green CI and an automated review (`
 | M1 | **Done 2026-12-19** (PR #2). Auth and roles: custom User, Argon2id, login/logout, password reset (console email), axes lockout, permission helper, AuditLog | Tests prove each role is blocked from the others' pages |
 | M2 | **Done 2026-12-19** (PR #5 and the recovery-codes PR). MFA: TOTP setup with QR, hashed recovery codes, required for professors and admins | A professor can't reach any page without MFA |
 | M3 | **Done 2026-12-19.** Data model and seed: all tables, `CourseSource` adapter, `seed_demo` | `seed_demo` runs twice without duplicates |
-| M4 | **Built 2026-12-19** (PR pending Erdiona's browser test). Today, timetable, map | A seeded student sees only their own lessons |
+| M4 | **Done 2026-12-20** (PR #10, released to `main` in PR #13). Today, timetable, map | A seeded student sees only their own lessons |
 | M5 | Courses, materials, announcements, storage with signed URLs | A non-enrolled student gets 403 on a material link |
 | M6 | Grades: entry, view, audit with old/new value | All IDOR tests fail safely |
 | M7 | Staff pages: users, rooms, timetable, audit log viewer with filters | Every staff page is in the access matrix and admin-only |
 | M8 | Demo deploy and security hardening: deploy the demo to Render (Neon Postgres, R2 files; recheck the free tiers first, they change often), CSP and headers, OWASP checklist, scans in CI, ZAP baseline on the live demo | The demo runs on Render with synthetic data, and `docs/SECURITY.md` lists every check and its result |
-| M9 | Polish: friendly, styled 403/404/500 pages, responsive pass, optional Albanian/English toggle, README with screenshots and demo video, demo accounts page, `deploy/INSTALL.md` | INSTALL.md tested from scratch on a clean Linux machine with no internet after images are pulled |
+| M9 | Polish: friendly, styled 403/404/500 pages, responsive pass, optional Albanian/English toggle, README with screenshots and demo video, demo accounts page, `deploy/INSTALL.md`, 3D campus view (Three.js, served from our own server: floors built from the floor plans, camera fly-to and highlighted room; 360 photos of rooms; optional photogrammetry scan of corridors; photos of empty rooms only, with permission; real photos and scans are never committed to the repo or put on the demo, which uses placeholders) | INSTALL.md tested from scratch on a clean Linux machine with no internet after images are pulled |
 | M10 | Pitch: slides, 5-minute live demo script, rehearsal, meeting | Pitch delivered |
 
 ## Ownership
@@ -124,4 +124,5 @@ Work is tracked in GitHub Issues with one GitHub milestone per M-step; each issu
 - 2026-12-19 (M3): Grades are created and changed only through `apps/grades/services.record_grade`, which writes the audit row.
 - 2026-12-19 (M3): The demo seed uses placeholder building, room and programme names (`apps/courses/sources/seed.py`) until Erdiona's real ones arrive. Rows are matched by name, so renaming them needs an empty demo database (`docker compose down -v`), not just a re-run.
 - 2026-12-19 (M3): Demo seed size: 2 buildings, 15 rooms, 3 programmes, 12 courses, 6 professors, 40 students. Only the three demo accounts can log in.
+- 2026-12-20 (M9): 3D campus view added to M9. Photos and scans show empty spaces only, are taken with permission, and Three.js is vendored like htmx (no CDN).
 - 2026-12-19 (M4): Today and weekly timetable are for students and professors only; admins get 403 (their timetable tools are M7). The campus map and room pages are open to every signed-in user and show no lessons or people. Floor plans are drawn as inline SVG from the room pins (no image files, no map service). `time-machine` added as a dev dependency to freeze "today" in tests (named in `.claude/rules/tests.md`). Real Polis building, room and programme names are still placeholders in `apps/courses/sources/seed.py`; to be swapped in when supplied.
