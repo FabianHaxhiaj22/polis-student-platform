@@ -1,0 +1,87 @@
+name: CI
+
+on:
+  push:
+    branches: [main, dev]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  UV_PYTHON: "3.12"
+  # Dummy values for CI only. Real secrets never live in the repo.
+  DJANGO_SECRET_KEY: ci-only-dummy-key-0123456789-abcdefghijklmnopqrstuvwxyz-ABCDEFGHIJ
+  DATABASE_URL: postgres://polis:polis-ci-only@localhost:5432/polis
+
+jobs:
+  lint:
+    name: Lint (Ruff, Bandit)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: uv run bandit -r apps config -c pyproject.toml
+
+  test:
+    name: Test (Django checks, pytest)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: polis
+          POSTGRES_USER: polis
+          POSTGRES_PASSWORD: polis-ci-only
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U polis -d polis"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+      - name: Django system check
+        run: uv run python manage.py check --settings=config.settings.test
+      - name: Django deployment check
+        run: uv run python manage.py check --deploy --fail-level WARNING --settings=config.settings.production
+        env:
+          DJANGO_ALLOWED_HOSTS: polis-demo.example
+      - name: Missing migrations
+        run: uv run python manage.py makemigrations --check --dry-run --settings=config.settings.test
+      - name: pytest with coverage
+        run: uv run pytest --cov --cov-report=term-missing
+
+  audit:
+    name: Dependency audit (pip-audit)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+      - run: uv run pip-audit
+
+  secrets:
+    name: Secret scan (gitleaks)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: gitleaks/gitleaks-action@v3
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_ENABLE_COMMENTS: "false"

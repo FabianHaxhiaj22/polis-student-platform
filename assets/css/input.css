@@ -1,0 +1,5 @@
+@import "tailwindcss" source(none);
+
+/* Only scan our own templates and Python, never .venv or node_modules. */
+@source "../../templates";
+@source "../../apps";

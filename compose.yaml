@@ -1,0 +1,6 @@
+# Lets `docker compose up` work from the repo root. The real file is deploy/compose.yaml.
+# Run compose from the root: it then reads the root .env (if there is one) for its variables.
+name: polis
+
+include:
+  - deploy/compose.yaml

@@ -1,0 +1,35 @@
+# Secrets and local config
+.env
+.env.*
+!.env.example
+secrets/
+demo_passwords*
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+
+# Django
+/staticfiles/
+/media/
+*.sqlite3
+*.db
+
+# Tools
+/.bin/
+
+# Editors and OS
+.idea/
+.vscode/
+*.swp
+.DS_Store
+
+# Claude Code: personal settings stay local; shared .claude/ files are committed
+.claude/settings.local.json
