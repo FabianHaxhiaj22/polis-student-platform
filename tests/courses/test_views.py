@@ -5,6 +5,7 @@ from django.test import Client
 from django.urls import reverse
 
 from apps.accounts.models import User
+from apps.courses.models import Material
 from tests.factories import CourseFactory, EnrolmentFactory, MaterialFactory
 from tests.helpers import login_with_mfa
 
@@ -81,3 +82,32 @@ def test_the_stored_file_is_not_served_from_media(client: Client, student: User)
     client.force_login(student)
 
     assert client.get(material.file.url).status_code == 404
+
+
+def test_a_material_with_no_stored_file_is_a_404_not_a_crash(client: Client, student: User) -> None:
+    material = MaterialFactory(course=EnrolmentFactory(student=student).course)
+    client.force_login(student)
+    token_url = client.get(reverse("courses:material", kwargs={"pk": material.pk}))["Location"]
+    Material.objects.filter(pk=material.pk).update(file="")
+
+    assert client.get(token_url).status_code == 404
+
+
+def test_a_stored_file_that_vanished_from_disk_is_a_404(client: Client, student: User) -> None:
+    material = MaterialFactory(course=EnrolmentFactory(student=student).course)
+    client.force_login(student)
+    link = client.get(reverse("courses:material", kwargs={"pk": material.pk}))["Location"]
+    material.file.delete(save=False)
+
+    assert client.get(link).status_code == 404
+
+
+def test_a_file_with_a_type_outside_the_allow_list_is_never_served(
+    client: Client, student: User
+) -> None:
+    material = MaterialFactory(course=EnrolmentFactory(student=student).course)
+    Material.objects.filter(pk=material.pk).update(file="materials/abc.html")
+    client.force_login(student)
+    link = client.get(reverse("courses:material", kwargs={"pk": material.pk}))["Location"]
+
+    assert client.get(link).status_code == 404

@@ -2,6 +2,7 @@
 
 import pytest
 import time_machine
+from django.core import signing
 from django.test import override_settings
 
 from apps.courses.signing import make_file_token, read_file_token
@@ -45,8 +46,6 @@ def test_a_token_expires() -> None:
 
 
 def test_a_token_from_another_purpose_is_refused() -> None:
-    from django.core import signing
-
     student = StudentFactory()
     material = MaterialFactory()
     other = signing.dumps({"m": material.pk, "u": student.pk}, salt="something-else")

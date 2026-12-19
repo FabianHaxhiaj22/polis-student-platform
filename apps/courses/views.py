@@ -10,7 +10,7 @@ from django.views.decorators.http import require_safe
 from apps.accounts.models import Role
 from apps.core.permissions import role_required
 
-from .models import Course, Material
+from .models import MATERIAL_EXTENSIONS, Course, Material
 from .signing import make_file_token, read_file_token
 
 logger = logging.getLogger(__name__)
@@ -64,12 +64,16 @@ def material_file(request: HttpRequest, token: str) -> HttpResponse:
     material = Material.objects.visible_to(request.user).filter(pk=material_id).first()
     if material is None:
         raise PermissionDenied
+    extension = material.file.name.rsplit(".", 1)[-1].lower() if material.file else ""
+    if extension not in MATERIAL_EXTENSIONS:
+        # Blank name, or a type the upload rules never allow (those are stored as ".bin").
+        logger.error("Material %s has no servable file", material.pk)
+        raise Http404
     try:
         stored = material.file.open("rb")
-    except FileNotFoundError:
-        logger.error("Stored file missing for material %s", material.pk)
+    except OSError:  # missing, unreadable or storage failure
+        logger.error("Stored file unreadable for material %s", material.pk)
         raise Http404 from None
-    extension = material.file.name.rsplit(".", 1)[-1].lower()
     filename = f"{slugify(material.title) or 'material'}.{extension}"
     response = FileResponse(stored, as_attachment=True, filename=filename)
     response["X-Content-Type-Options"] = "nosniff"

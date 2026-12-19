@@ -1,6 +1,7 @@
 """`visible_to` is the only way course pages read courses and materials."""
 
 import pytest
+from django.contrib.auth.models import AnonymousUser
 
 from apps.accounts.models import User
 from apps.courses.models import Course, Material
@@ -40,8 +41,6 @@ def test_a_professor_sees_only_the_courses_they_teach() -> None:
 
 @pytest.mark.parametrize("make", [AdminFactory, None])
 def test_admins_and_anonymous_users_see_nothing(make: type | None) -> None:
-    from django.contrib.auth.models import AnonymousUser
-
     EnrolmentFactory()
     MaterialFactory()
     user: User | AnonymousUser = make() if make else AnonymousUser()
