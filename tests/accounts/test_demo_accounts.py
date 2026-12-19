@@ -20,7 +20,9 @@ def test_creates_one_account_per_role_and_audits_it(monkeypatch: pytest.MonkeyPa
     assert {u.role for u in users.values()} == {Role.STUDENT, Role.PROFESSOR, Role.ADMIN}
     assert all(u.email.endswith("@polis-demo.example") for u in users.values())
     assert all(u.check_password(DEMO_PW) for u in users.values())
-    assert AuditLog.objects.filter(action=AuditAction.USER_CREATED).count() == 3
+    entries = AuditLog.objects.filter(action=AuditAction.USER_CREATED)
+    assert entries.count() == 3
+    assert all(e.after["source"] == "create_demo_accounts" and e.after["os_user"] for e in entries)
 
 
 @pytest.mark.django_db
@@ -64,3 +66,35 @@ def test_refuses_outside_demo_mode(monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.raises(CommandError, match="DEMO_MODE"):
         call_command("create_demo_accounts")
     assert not User.objects.exists()
+
+
+@pytest.mark.django_db
+def test_refuses_a_password_similar_to_an_account(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DEMO_PASSWORD", "professor@polis-demo.example")
+    with pytest.raises(CommandError, match="too weak"):
+        call_command("create_demo_accounts")
+    assert not User.objects.exists()
+
+
+def test_production_settings_fail_closed_on_demo_mode(monkeypatch: pytest.MonkeyPatch) -> None:
+    import importlib
+
+    from config.settings import production
+
+    try:
+        monkeypatch.delenv("DEMO_MODE", raising=False)
+        assert importlib.reload(production).DEMO_MODE is False
+        monkeypatch.setenv("DEMO_MODE", "True")
+        assert importlib.reload(production).DEMO_MODE is True
+    finally:
+        monkeypatch.delenv("DEMO_MODE", raising=False)
+        importlib.reload(production)
+
+
+@override_settings(DEMO_MODE=True)
+def test_deploy_check_warns_while_demo_mode_is_on() -> None:
+    from apps.core.checks import check_demo_mode
+
+    assert [m.id for m in check_demo_mode(None)] == ["core.W001"]
+    with override_settings(DEMO_MODE=False):
+        assert check_demo_mode(None) == []
