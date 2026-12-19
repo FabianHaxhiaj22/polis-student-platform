@@ -68,6 +68,12 @@ Expected status of a GET for each user kind. Source of truth: `tests/security/te
 | `/campus/` | 302 | 200 | 200 | 200 | 200 | 200 |
 | `/campus/buildings/<id>/floors/<n>/` | 302 | 200 | 200 | 200 | 200 | 200 |
 | `/campus/rooms/<id>/` | 302 | 200 | 200 | 200 | 200 | 200 |
+| `/courses/` | 302 | 200 | 200 | 200 | 200 | 403 |
+| `/courses/<id>/` (the student is enrolled, the professor teaches it) | 302 | 200 | 404 | 200 | 404 | 403 |
+| `/courses/materials/<id>/` (302 to a signed link) | 302 | 302 | 403 | 302 | 403 | 403 |
+| `/courses/files/<token>/` (a link made for the student) | 302 | 200 | 403 | 403 | 403 | 403 |
+| `/courses/<id>/materials/new/` | 302 | 403 | 403 | 200 | 404 | 403 |
+| `/courses/materials/<id>/delete/` (POST only) | 302 | 403 | 403 | 405 | 405 | 403 |
 | `/accounts/login/` | 200 | 302 | 302 | 302 | 302 | 302 |
 | `/accounts/logout/` (POST only) | 405 | 405 | 405 | 405 | 405 | 405 |
 | `/accounts/mfa/` | 302 | 200 | 200 | 200 | 200 | 200 |
@@ -82,6 +88,8 @@ Expected status of a GET for each user kind. Source of truth: `tests/security/te
 
 Timetable pages (M4): `TimetableSlot.objects.visible_to(user)` is the only way they read lessons (a student's enrolled courses, a professor's own courses, nothing for anyone else), so a student never gets another student's lessons even by changing query parameters (`tests/security/test_timetable_isolation.py`). The campus map and room pages are open to every signed-in user on purpose: rooms are campus information, and those pages show no lessons, courses or people.
 
+Course pages and materials (M5): `Course.objects.visible_to(user)` and `Material.objects.visible_to(user)` are the only way they read courses and files (a student's enrolled courses, a professor's own, nothing for anyone else, admins included until M7). Another course's page is 404. Its material link is 403 whether or not the material exists, so ids reveal nothing. A file is served only from a signed link (`apps/courses/signing.py`): made for one user, valid 5 minutes (`MATERIAL_URL_MAX_AGE`), and checked against that user's access again when opened, so it stops working if the enrolment ends. Files go out as attachments with `nosniff` and `no-store`; `/media/` is not routed. A material row whose file is blank, missing on disk, or of a type outside the allow-list is a 404, never served. Tests: `tests/security/test_idor.py`, `tests/courses/test_signing.py`, `tests/courses/test_uploads.py`.
+
 ### Audit log
 - Append-only `AuditLog`: actor, action, target, before, after, IP, time. Refused three ways: the model's `save`/`delete`, the queryset's `update`/`delete` (so `bulk_update` too), and a Postgres trigger that rejects `UPDATE`/`DELETE` even from raw SQL. There is no admin site. Users with audit entries can't be deleted (deactivate them instead).
 - Implemented in M1: login, logout, failed login, lockout (once per lockout, not per refused attempt), password reset requested, password reset completed, demo account created/updated (`create_demo_accounts`). M2: MFA turned on, right code, wrong code (with the failure count), MFA lock (once per lock), recovery codes created, recovery code used, MFA reset (who, whom, web or terminal). M3: material stored by an import, grade created or changed (component, old and new score), written by `apps/grades/services.record_grade`, the only code path that changes grades; accounts created by `seed_demo`. Failed logins record the matching account (if any), never the typed text.
@@ -89,7 +97,9 @@ Timetable pages (M4): `TimetableSlot.objects.visible_to(user)` is the only way t
 - Never logs passwords, TOTP codes, recovery codes or session ids.
 
 ### Uploads
-- Allow-list: PDF, PPTX, DOCX, PNG, JPG. Max 20 MB. Extension and detected content type must both match.
+- Allow-list: PDF, PPTX, DOCX, PNG, JPG. Max 20 MB. The extension and the file's content must both match (`apps/courses/uploads.py`): PDF `%PDF-`, PNG and JPG signatures, and DOCX/PPTX must be a zip holding `word/document.xml` / `ppt/presentation.xml` (only the zip index is read, nothing is unpacked). The same check runs on imports. A bad file is refused before anything is stored.
+- Only the course's own professor can upload or delete a material (upload form and delete are POST-checked, scoped with `Course.objects.visible_to`); the uploader and course are set by the server, never the form. Upload and delete each write one audit row (delete keeps the title and course).
+- Cap the request body at the proxy (for example Caddy `request_body { max_size 25MB }`): Django checks the 20 MB limit after the upload has been received.
 - Stored under random names outside the static root; served only via short-lived signed URLs after an enrolment check.
 
 ### HTTP headers and configuration
@@ -135,13 +145,13 @@ Map each category of the current OWASP Top 10 (check https://owasp.org/Top10/ fo
 
 ## Known limitations
 
-- The `CourseSource` importer stores files without checking type, content or size (today only the seed's own small PDFs reach it). M5 adds the upload checks and must apply them to imports. New database fields still lack translatable names (M7 forms).
 - The TOTP secret is stored readable in the database (django-otp's `TOTPDevice.key`), so anyone who can read the database could copy every user's authenticator. Encrypting it at rest is an M8 hardening item; database access is already limited to the app (see "Data").
 - While a professor or admin hasn't set up MFA yet, their password alone is enough to set it up. A new account's first login should happen soon after it is created; admins can reset MFA if in doubt.
 - Someone who has a professor's or admin's password can lock that user's MFA again and again (the locks grow longer, up to 24 hours), keeping them out. An admin reset lifts a lock early. Before the user has set up MFA, the same person can also keep restarting setup, which replaces the user's half-finished secret. The lock protects against guessing; the remedy is a password reset, which ends the attacker's access. Alerting the user when a lock happens is an M8 item.
 - The admin MFA reset asks for no extra code beyond the admin's own MFA session, so someone at an unlocked admin browser can reset other users. It doesn't end the target's password sessions, so anyone holding one can set up the next authenticator. For a student with optional MFA the reset turns MFA off, so a session waiting at the code page gets straight in. Reset a password too if an account may be compromised. Review at M8.
 - Opening the setup page (a GET) stores a not-yet-confirmed secret, at most one per user (each new setup replaces it).
 - The QR code is an `<img>` with a `data:` URI. A Content-Security-Policy added later (M8) must allow `img-src 'self' data:`.
+- A material download link carries its signed token in the URL path, so it can appear in access logs and browser history. It works only for the user it was made for, for 5 minutes, and only while that user still has access; it is not single-use, so the same user can open it more than once in that time.
 - Free demo hosting is outside Albania and is used only with synthetic data.
 - No penetration test by an independent party yet.
 - Single-professor courses in v1; co-teaching permissions are not designed yet.
