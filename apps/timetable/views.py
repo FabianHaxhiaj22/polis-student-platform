@@ -4,6 +4,7 @@ from django import forms
 from django.http import HttpRequest, HttpResponse
 from django.shortcuts import render
 from django.utils import timezone
+from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_safe
 
 from apps.accounts.models import Role
@@ -29,6 +30,7 @@ def week_to_show(request: HttpRequest, today: date) -> date:
 
 
 @role_required(Role.STUDENT, Role.PROFESSOR)
+@never_cache
 @require_safe
 def today(request: HttpRequest) -> HttpResponse:
     day = timezone.localdate()
@@ -37,6 +39,7 @@ def today(request: HttpRequest) -> HttpResponse:
 
 
 @role_required(Role.STUDENT, Role.PROFESSOR)
+@never_cache
 @require_safe
 def week(request: HttpRequest) -> HttpResponse:
     today_ = timezone.localdate()

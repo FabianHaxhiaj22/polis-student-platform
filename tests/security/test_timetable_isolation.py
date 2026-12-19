@@ -13,6 +13,7 @@ from tests.factories import (
     EnrolmentFactory,
     ProgrammeFactory,
     RoomFactory,
+    StudentFactory,
     TimetableSlotFactory,
 )
 from tests.helpers import login_with_mfa
@@ -96,8 +97,6 @@ def test_a_professor_never_sees_another_professors_classes(
 @pytest.mark.django_db
 @time_machine.travel(MONDAY, tick=False)
 def test_a_student_with_no_enrolments_sees_nothing(client: Client, two_programmes) -> None:
-    from tests.factories import StudentFactory
-
     client.force_login(StudentFactory())
     for body in _pages(client):
         assert "AAA101" not in body
@@ -116,3 +115,13 @@ def test_a_student_cannot_pick_another_user_with_query_parameters(
     body = client.get(url, {"user": other_student.pk, "student": other_student.pk}).content.decode()
 
     assert "BBB202" not in body
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("url_name", ["timetable:today", "timetable:week"])
+def test_private_timetable_pages_are_never_cached(client: Client, student, url_name: str) -> None:
+    client.force_login(student)
+
+    for headers in ({}, {"HX-Request": "true"}):
+        response = client.get(reverse(url_name), headers=headers)
+        assert "no-store" in response["Cache-Control"]

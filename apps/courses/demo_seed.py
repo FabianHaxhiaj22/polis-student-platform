@@ -93,7 +93,9 @@ def _campus() -> list[Room]:
                 defaults={
                     "floor": floor,
                     "capacity": capacity,
-                    "map_x": 14 + 24 * pin_column,  # rooms sit along a corridor at mid-height
+                    "map_x": min(
+                        14 + 24 * pin_column, 90
+                    ),  # rooms sit along a corridor at mid-height
                     "map_y": 24 if pin_index % 2 == 0 else 76,
                 },
             )
