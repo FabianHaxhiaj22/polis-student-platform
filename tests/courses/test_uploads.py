@@ -73,6 +73,8 @@ def test_each_allowed_type_passes(name: str, content: bytes, extension: str) -> 
         ("a.docx", PPTX),  # a zip, but a PowerPoint file
         ("a.pptx", DOCX),
         ("a.docx", make_zip("something/else.xml")),
+        ("a.docx", make_zip("word/document.xml")),  # no [Content_Types].xml
+        ("a.docx", make_zip("[Content_Types].xml", "word/document.xml", "ppt/presentation.xml")),
         ("a.docx", b"PK\x03\x04 broken zip"),
     ],
 )
@@ -224,3 +226,32 @@ def test_students_see_the_course_page_without_upload_or_delete_controls(
 
     assert "/materials/new/" not in body
     assert "/delete/" not in body
+
+
+def test_a_post_with_no_fields_shows_the_errors_instead_of_a_blank_form(
+    client: Client, professor: User, taught
+) -> None:
+    login_with_mfa(client, professor)
+
+    response = client.post(reverse("courses:material_upload", kwargs={"pk": taught.pk}), {})
+
+    assert response.status_code == 200
+    assert "This field is required" in response.content.decode()
+
+
+def test_the_stored_file_is_removed_if_the_audit_write_fails(
+    professor: User, taught, monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    from apps.courses import services
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("audit down")
+
+    monkeypatch.setattr(services, "log_event", boom)
+
+    with pytest.raises(RuntimeError):
+        services.upload_material(taught, professor, "Slides", upload("a.pdf", PDF))
+
+    assert not Material.objects.exists()
+    stored = [p for p in (tmp_path / "media").rglob("*") if p.is_file()]
+    assert stored == []

@@ -28,13 +28,19 @@ def upload_material(
     material = Material(course=course, title=title, file=file, uploaded_by=professor)
     material.full_clean()
     material.save()
-    log_event(
-        AuditAction.MATERIAL_UPLOADED,
-        actor=professor,
-        target=material,
-        after={"course": course.code, "title": title, "source": str(Source.LOCAL)},
-        request=request,
-    )
+    stored = material.file
+    try:
+        log_event(
+            AuditAction.MATERIAL_UPLOADED,
+            actor=professor,
+            target=material,
+            after={"course": course.code, "title": title, "source": str(Source.LOCAL)},
+            request=request,
+        )
+    except Exception:
+        # The rows roll back with the transaction; don't leave the file behind.
+        stored.storage.delete(stored.name)
+        raise
     return material
 
 

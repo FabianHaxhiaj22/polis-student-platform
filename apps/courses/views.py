@@ -89,8 +89,9 @@ def material_file(request: HttpRequest, token: str) -> HttpResponse:
 def material_upload(request: HttpRequest, pk: int) -> HttpResponse:
     """A professor adds a material to a course they teach (any other course is a 404)."""
     course = get_object_or_404(Course.objects.visible_to(request.user), pk=pk)
-    form = MaterialForm(request.POST or None, request.FILES or None)
-    if request.method == "POST" and form.is_valid():
+    posted = request.method == "POST"
+    form = MaterialForm(request.POST, request.FILES) if posted else MaterialForm()
+    if posted and form.is_valid():
         services.upload_material(
             course,
             request.user,

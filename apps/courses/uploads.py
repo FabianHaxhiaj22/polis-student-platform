@@ -16,6 +16,7 @@ MATERIAL_MAX_BYTES = 20 * 1024 * 1024
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 # The part every genuine Word or PowerPoint file has inside its zip container.
 OFFICE_PARTS = {"docx": "word/document.xml", "pptx": "ppt/presentation.xml"}
+OFFICE_INDEX = "[Content_Types].xml"
 
 
 class UploadLike(Protocol):
@@ -54,18 +55,20 @@ def validate_material_file(file: UploadLike) -> str:
     elif extension == "jpg":
         ok = head.startswith(b"\xff\xd8\xff")
     else:
-        ok = _is_office_file(file, OFFICE_PARTS[extension])
+        other = OFFICE_PARTS["pptx" if extension == "docx" else "docx"]
+        ok = _is_office_file(file, OFFICE_PARTS[extension], not_allowed=other)
     file.seek(0)
     if not ok:
         raise _refuse()
     return extension
 
 
-def _is_office_file(file: UploadLike, required_part: str) -> bool:
-    """True for a zip that holds `required_part`. Only the zip's index is read; nothing is
-    unpacked."""
+def _is_office_file(file: UploadLike, required_part: str, not_allowed: str) -> bool:
+    """True for a zip that has the Office index and `required_part` but not the other format's
+    main part. Only the zip's index is read; nothing is unpacked."""
     try:
         with zipfile.ZipFile(file) as archive:  # type: ignore[arg-type]  # file-like object
-            return required_part in archive.namelist()
+            names = set(archive.namelist())
+            return {OFFICE_INDEX, required_part} <= names and not_allowed not in names
     except (zipfile.BadZipFile, OSError):
         return False
