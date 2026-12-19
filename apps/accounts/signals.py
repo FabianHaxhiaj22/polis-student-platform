@@ -1,0 +1,58 @@
+"""Audit receivers for authentication events."""
+
+from typing import Any
+
+from axes.signals import user_locked_out
+from django.contrib.auth.signals import user_logged_in, user_logged_out, user_login_failed
+from django.dispatch import receiver
+from django.http import HttpRequest
+
+from apps.core.audit import AuditAction, log_event
+
+from .models import User, normalize_email_address
+
+
+def _existing_user(email: str | None) -> User | None:
+    """Return the account behind a typed email, if any.
+
+    Only its id goes into the audit row. The typed text itself is never stored, because
+    people sometimes type their password into the email field.
+    """
+    if not email:
+        return None
+    return User.objects.filter(email=normalize_email_address(email)).first()
+
+
+@receiver(user_logged_in, dispatch_uid="audit_login")
+def audit_login(sender: Any, request: HttpRequest | None, user: User, **kwargs: Any) -> None:
+    log_event(AuditAction.LOGIN, actor=user, target=user, request=request)
+
+
+@receiver(user_logged_out, dispatch_uid="audit_logout")
+def audit_logout(
+    sender: Any, request: HttpRequest | None, user: User | None, **kwargs: Any
+) -> None:
+    if user is None:  # logging out an already-expired session
+        return
+    log_event(AuditAction.LOGOUT, actor=user, target=user, request=request)
+
+
+@receiver(user_login_failed, dispatch_uid="audit_login_failed")
+def audit_login_failed(
+    sender: Any,
+    credentials: dict[str, Any],
+    request: HttpRequest | None = None,
+    **kwargs: Any,
+) -> None:
+    log_event(
+        AuditAction.LOGIN_FAILED,
+        target=_existing_user(credentials.get("username")),
+        request=request,
+    )
+
+
+@receiver(user_locked_out, dispatch_uid="audit_lockout")
+def audit_lockout(
+    sender: Any, request: HttpRequest, username: str | None = None, **kwargs: Any
+) -> None:
+    log_event(AuditAction.LOCKOUT, target=_existing_user(username), request=request)

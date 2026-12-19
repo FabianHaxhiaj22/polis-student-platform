@@ -1,0 +1,1 @@
+<input type="{{ widget.type }}" name="{{ widget.name }}"{% if widget.value != None %} value="{{ widget.value|stringformat:'s' }}"{% endif %} class="w-full rounded-lg border border-slate-300 px-3 py-2 focus:border-sky-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-600 aria-invalid:border-red-600"{% include "django/forms/widgets/attrs.html" %}>
