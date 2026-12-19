@@ -65,6 +65,11 @@ MATRIX: dict[str, tuple[dict[str, str], dict[str, int]]] = {
         {},
         {ANON: 302, STU: 302, OSTU: 302, PROF: 200, OPROF: 200, ADM: 200},
     ),
+    # Admin only (a POST resets another user's MFA).
+    "account_admin:mfa_reset": (
+        {},
+        {ANON: 302, STU: 403, OSTU: 403, PROF: 403, OPROF: 403, ADM: 200},
+    ),
     "accounts:password_reset": (
         {},
         {ANON: 200, STU: 200, OSTU: 200, PROF: 200, OPROF: 200, ADM: 200},

@@ -14,6 +14,9 @@
 - Recovery codes: RECOVERY_CODE_COUNT one-time codes, made at setup and on request, shown once
   and stored only as SHA-256 hashes. They work on the code page in place of a TOTP code and
   count towards the same lock.
+- Reset: an admin (web page or `reset_mfa` command) can remove a user's authenticator and
+  recovery codes. This also lifts the MFA lock (locks older than the newest `mfa.reset` row no
+  longer count) and the password lockout.
 """
 
 import base64
@@ -26,6 +29,7 @@ from typing import Any
 
 import qrcode
 import qrcode.image.svg
+from axes.utils import reset as reset_axes
 from django.conf import settings
 from django.contrib.auth import logout
 from django.contrib.auth.views import redirect_to_login
@@ -41,7 +45,7 @@ from django_otp.plugins.otp_totp.models import TOTPDevice
 from apps.core.audit import AuditAction, log_event
 from apps.core.models import AuditLog
 
-from .models import RecoveryCode, Role, User
+from .models import RecoveryCode, Role, User, normalize_email_address
 
 MFA_REQUIRED_ROLES = frozenset({Role.PROFESSOR, Role.ADMIN})
 LOCK_HISTORY = timedelta(hours=24)  # locks counted for the doubling lock length
@@ -160,11 +164,12 @@ def _hash_recovery_code(code: str) -> str:
     return hashlib.sha256(_normalize_recovery_code(code).encode()).hexdigest()
 
 
-def issue_recovery_codes(request: HttpRequest, reason: str) -> list[str]:
-    """Replace the signed-in user's recovery codes with new ones; return them for showing once.
+def issue_recovery_codes(
+    user: User, *, actor: User | None, reason: str, request: HttpRequest | None = None
+) -> list[str]:
+    """Replace a user's recovery codes with new ones; return them for showing once.
 
     The plain codes are never stored or logged, only their hashes."""
-    user = request.user
     half = RECOVERY_CODE_LENGTH // 2
     codes = []
     while len(codes) < RECOVERY_CODE_COUNT:
@@ -179,7 +184,7 @@ def issue_recovery_codes(request: HttpRequest, reason: str) -> list[str]:
         )
         log_event(
             AuditAction.RECOVERY_CODES_CREATED,
-            actor=user,
+            actor=actor,
             target=user,
             after={"reason": reason, "count": len(codes)},
             request=request,
@@ -200,6 +205,50 @@ def _use_recovery_code(user: User, code: str) -> bool:
     return spent == 1
 
 
+# --- Reset and demo enrolment -------------------------------------------------------------
+
+
+def reset_mfa(
+    target: User,
+    *,
+    actor: User | None,
+    via: str,
+    request: HttpRequest | None = None,
+    extra: dict[str, str] | None = None,
+) -> None:
+    """Remove the target's authenticator and recovery codes and lift their locks.
+
+    The caller decides who may do this (admin page, `reset_mfa` command). Users whose role
+    requires MFA must set it up again before they reach any page."""
+    with transaction.atomic():
+        TOTPDevice.objects.filter(user=target).delete()
+        RecoveryCode.objects.filter(user=target).delete()
+        target.mfa_enabled = False
+        target.save(update_fields=["mfa_enabled"])
+        cleared = reset_axes(username=normalize_email_address(target.email))
+        log_event(  # this row also ends any running MFA lock (see locked_until)
+            AuditAction.MFA_RESET,
+            actor=actor,
+            target=target,
+            after={"via": via, "password_failures_cleared": cleared, **(extra or {})},
+            request=request,
+        )
+
+
+def enroll_device(user: User, key: str | None = None) -> TOTPDevice:
+    """Give a user a confirmed authenticator without the setup page.
+
+    Only for `create_demo_accounts`: a real user's secret must never pass through an admin."""
+    with transaction.atomic():
+        TOTPDevice.objects.filter(user=user).delete()
+        extra = {"key": key} if key else {}
+        device = TOTPDevice.objects.create(user=user, name=DEVICE_NAME, confirmed=True, **extra)
+        user.mfa_enabled = True
+        user.save(update_fields=["mfa_enabled"])
+        log_event(AuditAction.MFA_ENABLED, target=user, after={"source": "enroll_device"})
+    return device
+
+
 # --- Verify ------------------------------------------------------------------------------
 
 
@@ -215,13 +264,19 @@ def locked_until(device: TOTPDevice) -> datetime | None:
     now = _now()
     # Far enough back to see the newest lock while it can still be running, plus its history.
     oldest_relevant = now - settings.MFA_LOCK_MAX - LOCK_HISTORY
+    rows = AuditLog.objects.filter(
+        target_type=User._meta.label_lower, target_id=str(device.user_id)
+    )
+    last_reset = (
+        rows.filter(action=str(AuditAction.MFA_RESET))
+        .order_by("-created_at")
+        .values_list("created_at", flat=True)
+        .first()
+    )
+    if last_reset is not None:  # an admin reset wipes the lock history before it
+        rows = rows.filter(created_at__gt=last_reset)
     locks = list(
-        AuditLog.objects.filter(
-            action=str(AuditAction.MFA_LOCKED),
-            target_type=User._meta.label_lower,
-            target_id=str(device.user_id),
-            created_at__gte=oldest_relevant,
-        )
+        rows.filter(action=str(AuditAction.MFA_LOCKED), created_at__gte=oldest_relevant)
         .order_by("-created_at")
         .values_list("created_at", flat=True)[:32]  # past the cap, more rows change nothing
     )
@@ -243,7 +298,9 @@ def verify_code(
     with transaction.atomic():
         # Row lock on the device: parallel requests are checked one after another, so the
         # throttle, the failure count and single-use codes hold exactly.
-        locked = TOTPDevice.objects.select_for_update().get(pk=device.pk)
+        locked = TOTPDevice.objects.select_for_update().filter(pk=device.pk).first()
+        if locked is None:  # reset by an admin meanwhile; the next request goes to setup
+            return VerifyResult.WRONG
         return _verify_locked_device(request, locked, code, allow_recovery)
 
 

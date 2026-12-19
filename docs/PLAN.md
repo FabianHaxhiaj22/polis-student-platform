@@ -64,7 +64,7 @@ Each ends in merged PRs to `dev` with tests, green CI and an automated review (`
 |---|---|---|
 | M0 | **Done 2026-12-19.** Kickoff: `/project-kickoff` (Django, public, MIT), Erdiona as collaborator, `main` + `dev` protected, CI skeleton, this file, `.env.example`, compose file | Empty app starts with `docker compose up`, CI green |
 | M1 | **Done 2026-12-19** (PR #2). Auth and roles: custom User, Argon2id, login/logout, password reset (console email), axes lockout, permission helper, AuditLog | Tests prove each role is blocked from the others' pages |
-| M2 | MFA: TOTP setup with QR, hashed recovery codes, required for professors and admins | A professor can't reach any page without MFA |
+| M2 | **Done 2026-12-19** (PR #5 and the recovery-codes PR). MFA: TOTP setup with QR, hashed recovery codes, required for professors and admins | A professor can't reach any page without MFA |
 | M3 | Data model and seed: all tables, `CourseSource` adapter, `seed_demo` | `seed_demo` runs twice without duplicates |
 | M4 | Today, timetable, map | A seeded student sees only their own lessons |
 | M5 | Courses, materials, announcements, storage with signed URLs | A non-enrolled student gets 403 on a material link |

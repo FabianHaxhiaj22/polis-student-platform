@@ -4,6 +4,7 @@ Policies are applied in urls.py. Login/logout/failure/lockout audit entries come
 signal receivers in signals.py; password-reset entries are written here.
 """
 
+from django.contrib import messages
 from django.contrib.auth import logout
 from django.contrib.auth import views as auth_views
 from django.http import HttpRequest, HttpResponse
@@ -17,7 +18,7 @@ from django.views.decorators.http import require_http_methods, require_safe
 from apps.core.audit import AuditAction, log_event
 
 from . import mfa
-from .forms import EmailAuthenticationForm, MFACodeForm, MFAVerifyForm
+from .forms import EmailAuthenticationForm, MFACodeForm, MFAResetForm, MFAVerifyForm
 from .models import User, normalize_email_address
 
 
@@ -97,7 +98,7 @@ def mfa_setup(request: HttpRequest) -> HttpResponse:
     form = MFACodeForm(request.POST or None)
     if request.method == "POST" and form.is_valid():
         if mfa.confirm_setup(request, device, form.cleaned_data["code"]):
-            codes = mfa.issue_recovery_codes(request, reason="setup")
+            codes = mfa.issue_recovery_codes(user, actor=user, reason="setup", request=request)
             return _show_recovery_codes(request, codes, _("Two-step login is on."))
         form.add_error(
             "code", _("That code didn't match. Check the time on your phone and try again.")
@@ -171,7 +172,10 @@ def mfa_recovery_codes(request: HttpRequest) -> HttpResponse:
     if request.method == "POST" and form.is_valid():
         result = mfa.verify_code(request, device, form.cleaned_data["code"], allow_recovery=False)
         if result is mfa.VerifyResult.OK:
-            codes = mfa.issue_recovery_codes(request, reason="regenerated")
+            user = request.user
+            codes = mfa.issue_recovery_codes(
+                user, actor=user, reason="regenerated", request=request
+            )
             return _show_recovery_codes(
                 request, codes, _("Your old recovery codes no longer work.")
             )
@@ -182,6 +186,21 @@ def mfa_recovery_codes(request: HttpRequest) -> HttpResponse:
         else:
             form.add_error("code", _("That code didn't match. Try the newest code in your app."))
     return render(request, "accounts/mfa_recovery_codes_form.html", {"form": form})
+
+
+@require_http_methods(["GET", "POST"])
+@never_cache
+def mfa_reset(request: HttpRequest) -> HttpResponse:
+    """Admin only (see staff_urls.py): reset another user's two-step login and lift locks."""
+    form = MFAResetForm(request.POST or None, actor=request.user)
+    if request.method == "POST" and form.is_valid():
+        target = form.cleaned_data["user"]
+        mfa.reset_mfa(target, actor=request.user, via="web", request=request)
+        messages.success(
+            request, _("Two-step login was reset for %(email)s.") % {"email": target.email}
+        )
+        return redirect("account_admin:mfa_reset")
+    return render(request, "accounts/mfa_reset.html", {"form": form})
 
 
 def _show_recovery_codes(request: HttpRequest, codes: list[str], notice: str) -> HttpResponse:
