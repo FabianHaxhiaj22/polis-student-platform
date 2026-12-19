@@ -36,6 +36,7 @@ from .models import Role, User
 
 MFA_REQUIRED_ROLES = frozenset({Role.PROFESSOR, Role.ADMIN})
 DEVICE_NAME = "authenticator"
+SETUP_DEVICE_SESSION_KEY = "mfa_setup_device_id"
 
 
 class VerifyResult(StrEnum):
@@ -80,11 +81,22 @@ def safe_next(request: HttpRequest) -> str:
 # --- Setup -------------------------------------------------------------------------------
 
 
-def pending_device(user: User) -> TOTPDevice:
-    """The not-yet-confirmed device whose secret the setup page shows (kept across reloads)."""
-    device = TOTPDevice.objects.filter(user=user, confirmed=False).first()
-    if device is None:
+def pending_device(request: HttpRequest) -> TOTPDevice:
+    """This session's not-yet-confirmed device, whose secret the setup page shows.
+
+    The secret belongs to one session: reloads in that session keep it, but a session that
+    starts setup gets a fresh secret and removes every other unconfirmed one. So someone who
+    only has the password can't copy a secret and wait for the real user to confirm it."""
+    user = request.user
+    device_id = request.session.get(SETUP_DEVICE_SESSION_KEY)
+    if device_id is not None:
+        device = TOTPDevice.objects.filter(pk=device_id, user=user, confirmed=False).first()
+        if device is not None:
+            return device
+    with transaction.atomic():
+        TOTPDevice.objects.filter(user=user, confirmed=False).delete()
         device = TOTPDevice.objects.create(user=user, name=DEVICE_NAME, confirmed=False)
+    request.session[SETUP_DEVICE_SESSION_KEY] = device.pk
     return device
 
 
@@ -104,10 +116,15 @@ def qr_code_data_uri(device: TOTPDevice) -> str:
 
 def confirm_setup(request: HttpRequest, device: TOTPDevice, code: str) -> bool:
     """Turn MFA on if `code` matches the pending device; the session counts as verified."""
-    if device.confirmed or device.user_id != request.user.pk or not device.verify_token(code):
-        return False
     user = request.user
     with transaction.atomic():
+        # Row lock: two requests can't both use one code or both confirm.
+        device = TOTPDevice.objects.select_for_update().filter(pk=device.pk).first()
+        if device is None or device.confirmed or device.user_id != user.pk:
+            return False
+        if not device.verify_token(code):
+            return False
+        request.session.pop(SETUP_DEVICE_SESSION_KEY, None)
         TOTPDevice.objects.filter(user=user).exclude(pk=device.pk).delete()
         device.confirmed = True
         device.save(update_fields=["confirmed"])
@@ -133,10 +150,21 @@ def locked_until(device: TOTPDevice) -> datetime | None:
 def verify_code(request: HttpRequest, device: TOTPDevice, code: str) -> VerifyResult:
     """Check a TOTP code for the signed-in user. On the failure that reaches the limit, the
     lock is audited and the session ends (the caller shows the locked page)."""
+    with transaction.atomic():
+        # Row lock on the device: parallel requests are checked one after another, so the
+        # throttle, the failure count and single-use codes hold exactly.
+        locked = TOTPDevice.objects.select_for_update().get(pk=device.pk)
+        return _verify_locked_device(request, locked, code)
+
+
+def _verify_locked_device(request: HttpRequest, device: TOTPDevice, code: str) -> VerifyResult:
     user = request.user
     if locked_until(device) is not None:
         logout(request)
         return VerifyResult.LOCKED
+    if device.throttling_failure_count >= settings.MFA_LOCK_FAILURES:
+        # A lock that has run out starts a fresh count: one typo must not lock again.
+        device.throttle_reset(commit=True)
     allowed, _ = device.verify_is_allowed()
     if not allowed:
         return VerifyResult.THROTTLED

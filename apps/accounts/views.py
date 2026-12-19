@@ -93,7 +93,7 @@ def mfa_setup(request: HttpRequest) -> HttpResponse:
         if mfa.is_verified(user):
             return redirect("accounts:mfa")
         return _redirect_keeping_query("accounts:mfa_verify", request)
-    device = mfa.pending_device(user)
+    device = mfa.pending_device(request)
     form = MFACodeForm(request.POST or None)
     if request.method == "POST" and form.is_valid():
         if mfa.confirm_setup(request, device, form.cleaned_data["code"]):

@@ -1,9 +1,12 @@
 """MFA setup, the code step, wrong and reused codes, throttling and the lock."""
 
+import base64
 from datetime import timedelta
 
 import pytest
+from django.db import connection
 from django.test import Client, override_settings
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 from django_otp import DEVICE_ID_SESSION_KEY
@@ -86,6 +89,42 @@ def test_right_setup_code_turns_mfa_on_and_verifies_the_session(client: Client) 
     assert client.session.session_key != key_before
     assert client.get(PROFESSOR_HOME).status_code == 200
     assert audit_count(AuditAction.MFA_ENABLED, professor) == 1
+
+
+@pytest.mark.django_db
+def test_a_setup_secret_seen_in_one_session_cannot_be_confirmed_from_another() -> None:
+    """Someone with only the password opens setup and copies the secret; the real user then
+    sets up in their own session. The copied secret must be worthless."""
+    professor = ProfessorFactory()
+    attacker, real_user = Client(), Client()
+    attacker.force_login(professor)
+    attacker.get(SETUP)
+    copied = TOTPDevice.objects.get(user=professor)
+    copied_code = current_code(copied)  # what the attacker's app would show
+
+    real_user.force_login(professor)
+    real_secret = real_user.get(SETUP).context["secret"]
+
+    assert real_secret.replace(" ", "") != base64.b32encode(copied.bin_key).decode().rstrip("=")
+    assert not TOTPDevice.objects.filter(pk=copied.pk).exists()  # copied secret is gone
+    real_user.get(SETUP)
+    response = real_user.post(SETUP, {"code": copied_code})
+    assert response.status_code == 200  # refused: not this session's secret
+    assert not TOTPDevice.objects.filter(user=professor, confirmed=True).exists()
+
+
+@pytest.mark.django_db
+def test_two_sessions_never_see_the_same_setup_secret() -> None:
+    professor = ProfessorFactory()
+    first, second = Client(), Client()
+    first.force_login(professor)
+    second.force_login(professor)
+
+    secret_one = first.get(SETUP).context["secret"]
+    secret_two = second.get(SETUP).context["secret"]
+
+    assert secret_one != secret_two
+    assert TOTPDevice.objects.filter(user=professor, confirmed=False).count() == 1
 
 
 @pytest.mark.django_db
@@ -277,6 +316,24 @@ def test_the_lock_ends_after_15_minutes(pending: tuple[Client, User, TOTPDevice]
 
 
 @pytest.mark.django_db
+def test_after_the_lock_one_typo_does_not_lock_again(
+    pending: tuple[Client, User, TOTPDevice],
+) -> None:
+    client, professor, device = pending
+    fail_until_locked(client, device)
+    TOTPDevice.objects.filter(pk=device.pk).update(
+        throttling_failure_timestamp=timezone.now() - timedelta(minutes=16)
+    )
+
+    client.force_login(professor)
+    assert client.post(VERIFY, {"code": wrong_code(device)}).status_code == 200  # just wrong
+    response = client.post(VERIFY, {"code": current_code(device)})
+
+    assert response.status_code == 302
+    assert audit_count(AuditAction.MFA_LOCKED, professor) == 1
+
+
+@pytest.mark.django_db
 def test_a_right_code_resets_the_count(pending: tuple[Client, User, TOTPDevice]) -> None:
     client, professor, device = pending
     for _ in range(4):
@@ -305,3 +362,34 @@ def test_overview_offers_setup_to_a_student_without_mfa(client: Client) -> None:
     response = client.get(reverse("accounts:mfa"))
     assert response.status_code == 200
     assert SETUP in response.content.decode()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("right", [True, False])
+def test_codes_are_checked_with_the_device_row_locked(
+    pending: tuple[Client, User, TOTPDevice], right: bool
+) -> None:
+    """Parallel requests must queue on the device row, or they could all pass the throttle and
+    lock checks at once, or use one code twice."""
+    client, _, device = pending
+    code = current_code(device) if right else wrong_code(device)
+
+    with CaptureQueriesContext(connection) as queries:
+        client.post(VERIFY, {"code": code})
+
+    locking = [
+        q["sql"] for q in queries if "otp_totp_totpdevice" in q["sql"] and "FOR UPDATE" in q["sql"]
+    ]
+    assert locking, "the TOTP device must be read with SELECT ... FOR UPDATE"
+
+
+@pytest.mark.django_db
+def test_setup_confirms_with_the_device_row_locked(client: Client) -> None:
+    client.force_login(ProfessorFactory())
+    client.get(SETUP)
+    device = TOTPDevice.objects.get(confirmed=False)
+
+    with CaptureQueriesContext(connection) as queries:
+        client.post(SETUP, {"code": current_code(device)})
+
+    assert any("FOR UPDATE" in q["sql"] for q in queries)
