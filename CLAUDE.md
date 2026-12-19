@@ -37,7 +37,7 @@ uv run python manage.py createsuperuser         # an admin-role account (email +
 DEMO_PASSWORD='<choose one>' uv run python manage.py create_demo_accounts  # student@, professor@, admin@polis-demo.example (DEMO_MODE only)
 uv run python manage.py create_demo_accounts --reset-mfa  # same env; new authenticators (printed once) for professor and admin
 uv run python manage.py reset_mfa <email>       # lost phone or locked out: reset two-step login, lift locks
-uv run python manage.py seed_demo               # synthetic demo data (safe to re-run)
+uv run python manage.py seed_demo               # synthetic demo data (DEMO_MODE only; run create_demo_accounts first; safe to re-run)
 uv run python manage.py runserver
 
 uv run ruff check . && uv run ruff format --check .

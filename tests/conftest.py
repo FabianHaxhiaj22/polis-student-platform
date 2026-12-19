@@ -6,8 +6,10 @@ Ownership links (enrolments, courses) arrive with the M3 data model.
 """
 
 from collections.abc import Callable
+from pathlib import Path
 
 import pytest
+from django.conf import LazySettings
 from django.test import Client
 
 from apps.accounts.mfa import mfa_required
@@ -66,3 +68,9 @@ def client_for(request: pytest.FixtureRequest, client: Client) -> Callable[[str]
         return client
 
     return make
+
+
+@pytest.fixture(autouse=True)
+def _media_in_tmp(settings: LazySettings, tmp_path: Path) -> None:
+    """Files written by tests (uploads, seed materials) never land in the repo."""
+    settings.MEDIA_ROOT = tmp_path / "media"

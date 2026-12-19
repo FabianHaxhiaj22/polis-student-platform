@@ -2,7 +2,7 @@
 
 A secure, self-hostable web platform for Polis University. Students see today's lessons, their timetable, where each room is on a campus map, course materials and their own grades. Professors post materials and announcements and enter grades. Admins manage users, rooms and timetables.
 
-**Status:** M1 (auth and roles): email login, password reset, lockout, role-based access and an insert-only audit log. No features yet. See [docs/PLAN.md](docs/PLAN.md) for the milestones.
+**Status:** M1 to M3: login with two-step verification, role-based access, an insert-only audit log, the data model and invented demo data. No feature pages yet. See [docs/PLAN.md](docs/PLAN.md) for the milestones.
 
 Everything in this repository and in the demo is synthetic data. No real student data, ever.
 
@@ -31,6 +31,7 @@ docker compose up -d db         # Postgres only, on 127.0.0.1:5432
 uv run python manage.py migrate
 uv run python manage.py createsuperuser   # admin-role account, synthetic details only
 DEMO_PASSWORD='<choose one>' uv run python manage.py create_demo_accounts   # 3 demo logins
+uv run python manage.py seed_demo   # invented courses, timetable and grades
 uv run python manage.py runserver
 ```
 
@@ -58,6 +59,9 @@ scripts/tailwind.sh --watch    # rebuild while editing templates
 
 See [docs/SECURITY.md](docs/SECURITY.md) for the threat model and controls. To report a vulnerability, open a private GitHub security advisory instead of a public issue.
 
-## Authors
+## Team
 
-Fabian Haxhiaj and Erdiona Tola. Licensed under the [MIT License](LICENSE).
+- **Fabian Haxhiaj**: auth, MFA, security.
+- **Erdiona Tola**: campus data, timetable, testing.
+
+Licensed under the [MIT License](LICENSE).
