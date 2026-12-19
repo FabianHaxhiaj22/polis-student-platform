@@ -148,22 +148,29 @@ def _now() -> datetime:
 
 
 def locked_until(device: TOTPDevice) -> datetime | None:
-    """When the user's MFA lock ends, or None if it isn't locked."""
+    """When the user's MFA lock ends, or None if it isn't locked.
+
+    The newest lock's length is fixed when it starts: it counts the locks in the LOCK_HISTORY
+    before it (itself included), so older locks ageing out can't shorten a running lock."""
     now = _now()
+    # Far enough back to see the newest lock while it can still be running, plus its history.
+    oldest_relevant = now - settings.MFA_LOCK_MAX - LOCK_HISTORY
     locks = list(
         AuditLog.objects.filter(
             action=str(AuditAction.MFA_LOCKED),
             target_type=User._meta.label_lower,
             target_id=str(device.user_id),
-            created_at__gte=now - LOCK_HISTORY,
+            created_at__gte=oldest_relevant,
         )
         .order_by("-created_at")
-        .values_list("created_at", flat=True)[:16]
+        .values_list("created_at", flat=True)[:32]  # past the cap, more rows change nothing
     )
     if not locks:
         return None
-    length = min(settings.MFA_LOCK_TIME * 2 ** (len(locks) - 1), settings.MFA_LOCK_MAX)
-    until = locks[0] + length
+    newest = locks[0]
+    earlier = sum(1 for created in locks if created >= newest - LOCK_HISTORY)
+    length = min(settings.MFA_LOCK_TIME * 2 ** (earlier - 1), settings.MFA_LOCK_MAX)
+    until = newest + length
     return until if until > now else None
 
 

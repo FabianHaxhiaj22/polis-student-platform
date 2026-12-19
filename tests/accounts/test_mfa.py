@@ -364,20 +364,57 @@ def test_each_further_lock_lasts_twice_as_long(
     assert audit_count(AuditAction.MFA_LOCKED, professor) == 2
 
 
+def record_locks(user: User, count: int) -> list[AuditLog]:
+    return [
+        AuditLog.objects.create(
+            action=str(AuditAction.MFA_LOCKED), target_type="accounts.user", target_id=str(user.pk)
+        )
+        for _ in range(count)
+    ]
+
+
 @pytest.mark.django_db
-def test_lock_length_is_capped_at_24_hours(
+def test_lock_length_is_capped_at_24_hours(pending: tuple[Client, User, TOTPDevice]) -> None:
+    _, professor, device = pending
+    newest = record_locks(professor, 10)[-1]  # 15 min x 2^9 would be more than 5 days
+
+    assert mfa.locked_until(device) == newest.created_at + timedelta(hours=24)
+
+
+@pytest.mark.django_db
+def test_a_running_lock_does_not_shrink_as_older_locks_age_out(
+    pending: tuple[Client, User, TOTPDevice],
+    move_clock: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Seven locks, each taken as the previous one ended (0:00, 0:15, 0:45, 1:45, 3:45, 7:45,
+    15:45). The 7th lasts 15 min x 2^6 = 16 hours from when it started, even after the first
+    locks are more than 24 hours old."""
+    _, professor, device = pending
+    start = timezone.now() - timedelta(minutes=945)
+    real_now = timezone.now
+    for minutes in (0, 15, 45, 105, 225, 465, 945):
+        monkeypatch.setattr(timezone, "now", lambda m=minutes: start + timedelta(minutes=m))
+        newest = record_locks(professor, 1)[0]
+    monkeypatch.setattr(timezone, "now", real_now)
+    expected_end = newest.created_at + timedelta(hours=16)
+
+    move_clock(minutes=15 * 60)  # 15 hours after the 7th lock; the 1st is now 30 hours old
+    assert mfa.locked_until(device) == expected_end
+    move_clock(minutes=16 * 60 + 1)
+    assert mfa.locked_until(device) is None
+
+
+@pytest.mark.django_db
+@override_settings(MFA_LOCK_MAX=timedelta(days=3))
+def test_a_longer_lock_max_is_honoured(
     pending: tuple[Client, User, TOTPDevice], move_clock: Callable[..., None]
 ) -> None:
     _, professor, device = pending
-    for _ in range(10):  # ten locks recorded within the last day: 15 min x 2^9 would be ~5 days
-        AuditLog.objects.create(
-            action=str(AuditAction.MFA_LOCKED),
-            target_type="accounts.user",
-            target_id=str(professor.pk),
-        )
-    assert mfa.locked_until(device) is not None
-    move_clock(minutes=24 * 60 + 1)
-    assert mfa.locked_until(device) is None
+    newest = record_locks(professor, 12)[-1]
+
+    move_clock(minutes=48 * 60)  # two days later, well past the default 24-hour window
+    assert mfa.locked_until(device) == newest.created_at + timedelta(days=3)
 
 
 @pytest.mark.django_db
