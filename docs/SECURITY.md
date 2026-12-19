@@ -68,6 +68,10 @@ Expected status of a GET for each user kind. Source of truth: `tests/security/te
 | `/campus/` | 302 | 200 | 200 | 200 | 200 | 200 |
 | `/campus/buildings/<id>/floors/<n>/` | 302 | 200 | 200 | 200 | 200 | 200 |
 | `/campus/rooms/<id>/` | 302 | 200 | 200 | 200 | 200 | 200 |
+| `/courses/` | 302 | 200 | 200 | 200 | 200 | 403 |
+| `/courses/<id>/` (the student is enrolled, the professor teaches it) | 302 | 200 | 404 | 200 | 404 | 403 |
+| `/courses/materials/<id>/` (302 to a signed link) | 302 | 302 | 403 | 302 | 403 | 403 |
+| `/courses/files/<token>/` (a link made for the student) | 302 | 200 | 403 | 403 | 403 | 403 |
 | `/accounts/login/` | 200 | 302 | 302 | 302 | 302 | 302 |
 | `/accounts/logout/` (POST only) | 405 | 405 | 405 | 405 | 405 | 405 |
 | `/accounts/mfa/` | 302 | 200 | 200 | 200 | 200 | 200 |
@@ -81,6 +85,8 @@ Expected status of a GET for each user kind. Source of truth: `tests/security/te
 | `/accounts/password-reset/complete/` | 200 | 200 | 200 | 200 | 200 | 200 |
 
 Timetable pages (M4): `TimetableSlot.objects.visible_to(user)` is the only way they read lessons (a student's enrolled courses, a professor's own courses, nothing for anyone else), so a student never gets another student's lessons even by changing query parameters (`tests/security/test_timetable_isolation.py`). The campus map and room pages are open to every signed-in user on purpose: rooms are campus information, and those pages show no lessons, courses or people.
+
+Course pages and materials (M5): `Course.objects.visible_to(user)` and `Material.objects.visible_to(user)` are the only way they read courses and files (a student's enrolled courses, a professor's own, nothing for anyone else, admins included until M7). Another course's page is 404. Its material link is 403 whether or not the material exists, so ids reveal nothing. A file is served only from a signed link (`apps/courses/signing.py`): made for one user, valid 5 minutes (`MATERIAL_URL_MAX_AGE`), and checked against that user's access again when opened, so it stops working if the enrolment ends. Files go out as attachments with `nosniff` and `no-store`; `/media/` is not routed. Tests: `tests/security/test_idor.py`, `tests/courses/test_signing.py`.
 
 ### Audit log
 - Append-only `AuditLog`: actor, action, target, before, after, IP, time. Refused three ways: the model's `save`/`delete`, the queryset's `update`/`delete` (so `bulk_update` too), and a Postgres trigger that rejects `UPDATE`/`DELETE` even from raw SQL. There is no admin site. Users with audit entries can't be deleted (deactivate them instead).

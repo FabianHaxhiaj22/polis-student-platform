@@ -21,6 +21,7 @@
       <div class="flex flex-wrap items-center gap-3 text-sm">
         {% if user.role == "student" or user.role == "professor" %}
         <a href="{% url 'timetable:today' %}" class="text-sky-800 underline focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-600">{% translate "Today" %}</a>
+        <a href="{% url 'courses:list' %}" class="text-sky-800 underline focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-600">{% translate "Courses" %}</a>
         <a href="{% url 'timetable:week' %}" class="text-sky-800 underline focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-600">{% translate "Timetable" %}</a>
         {% endif %}
         <a href="{% url 'campus:map' %}" class="text-sky-800 underline focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-600">{% translate "Map" %}</a>
