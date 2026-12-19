@@ -34,11 +34,21 @@ class ProfessorOnlyView(RoleRequiredMixin, View):
         return HttpResponse("ok")
 
 
+class OverridesDispatchView(RoleRequiredMixin, View):
+    """A mixin whose check never runs: dispatch is overridden without calling super()."""
+
+    allowed_roles = (Role.ADMIN,)
+
+    def dispatch(self, request: HttpRequest, *args: object, **kwargs: object) -> HttpResponse:
+        return HttpResponse("should never be shown")
+
+
 urlpatterns = [
     path("accounts/", include("apps.accounts.urls")),  # LOGIN_URL must resolve
     path("unmarked/", unmarked_view, name="unmarked"),
     path("staff-only/", staff_only_view, name="staff_only"),
     path("professor-cbv/", ProfessorOnlyView.as_view(), name="professor_cbv"),
+    path("overrides-dispatch/", OverridesDispatchView.as_view(), name="overrides_dispatch"),
 ]
 
 pytestmark = pytest.mark.urls("tests.core.test_permissions")
@@ -116,3 +126,20 @@ def test_mixin_without_roles_is_refused(rf: object, student: User) -> None:
     request.user = student
     with pytest.raises(ImproperlyConfigured):
         Forgotten.as_view()(request)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(("kind", "expected"), [("anonymous", 302), ("student", 403)])
+def test_middleware_enforces_the_policy_even_if_the_mixin_never_runs(
+    client_for: object, kind: str, expected: int
+) -> None:
+    response = client_for(kind).get("/overrides-dispatch/")  # type: ignore[operator]
+    assert response.status_code == expected
+    assert b"should never be shown" not in response.content
+
+
+def test_mixin_after_view_in_the_bases_is_refused_at_class_creation() -> None:
+    with pytest.raises(ImproperlyConfigured, match="before View"):
+
+        class WrongOrder(View, RoleRequiredMixin):  # type: ignore[misc]
+            allowed_roles = (Role.PROFESSOR,)

@@ -8,10 +8,10 @@ import logging
 from enum import StrEnum
 from typing import Any
 
-from axes.helpers import get_client_ip_address
 from django.db import models
 from django.http import HttpRequest
 
+from .client_ip import client_ip as resolve_client_ip
 from .models import AuditLog
 
 logger = logging.getLogger(__name__)
@@ -27,10 +27,10 @@ class AuditAction(StrEnum):
 
 
 def client_ip(request: HttpRequest | None) -> str | None:
-    """Client IP, resolved exactly as django-axes does (same proxy settings)."""
+    """Client IP, resolved the same way as for lockouts (apps/core/client_ip.py)."""
     if request is None:
         return None
-    return get_client_ip_address(request)
+    return resolve_client_ip(request)
 
 
 def log_event(

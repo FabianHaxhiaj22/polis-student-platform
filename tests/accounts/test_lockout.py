@@ -2,7 +2,7 @@ from datetime import timedelta
 
 import pytest
 from django.conf import settings
-from django.test import Client
+from django.test import Client, override_settings
 from django.urls import reverse
 
 from apps.accounts.models import User
@@ -21,7 +21,7 @@ def test_lockout_settings_match_security_doc() -> None:
     assert settings.AXES_FAILURE_LIMIT == 5
     assert timedelta(minutes=15) == settings.AXES_COOLOFF_TIME
     assert settings.AXES_LOCKOUT_PARAMETERS == [["username", "ip_address"]]
-    assert settings.AXES_IPWARE_PROXY_ORDER == "right-most"
+    assert settings.AXES_CLIENT_IP_CALLABLE == "apps.core.client_ip.client_ip"
 
 
 @pytest.mark.django_db
@@ -64,14 +64,36 @@ def test_lockout_page_does_not_reveal_whether_the_account_exists(client: Client)
 
 
 @pytest.mark.django_db
-def test_lockout_is_audited(client: Client, student: User) -> None:
-    for _ in range(5):
+def test_lockout_is_audited_once_per_lockout(client: Client, student: User) -> None:
+    for _ in range(9):  # 5 to lock, then 4 refused attempts during the lockout
         attempt(client, student.email, "wrong")
 
-    entry = AuditLog.objects.filter(action=AuditAction.LOCKOUT).first()
-    assert entry is not None
+    entry = AuditLog.objects.get(action=AuditAction.LOCKOUT)
     assert entry.target_id == str(student.pk)
     assert entry.ip == "198.51.100.10"
+
+
+@pytest.mark.django_db
+@override_settings(TRUSTED_PROXY_COUNT=1)
+def test_behind_one_proxy_lockout_uses_the_real_client_ip(client: Client, student: User) -> None:
+    """Regression: with ipware's strict mode, one proxy gave every client the IP None."""
+    for _ in range(5):
+        client.post(
+            LOGIN,
+            {"username": student.email, "password": "wrong"},
+            REMOTE_ADDR="10.0.0.2",
+            HTTP_X_FORWARDED_FOR="203.0.113.5",
+        )
+
+    other_client = client.post(
+        LOGIN,
+        {"username": student.email, "password": TEST_PASSWORD},
+        REMOTE_ADDR="10.0.0.2",
+        HTTP_X_FORWARDED_FOR="203.0.113.99",
+    )
+
+    assert other_client.status_code == 302  # a different real client isn't locked out
+    assert AuditLog.objects.get(action=AuditAction.LOCKOUT).ip == "203.0.113.5"
 
 
 @pytest.mark.django_db

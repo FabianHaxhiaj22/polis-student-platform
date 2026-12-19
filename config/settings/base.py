@@ -143,15 +143,11 @@ AXES_USERNAME_FORM_FIELD = "username"  # Django's login form posts the email as 
 AXES_USERNAME_CALLABLE = "apps.accounts.lockout.axes_username"
 AXES_LOCKOUT_TEMPLATE = "accounts/locked_out.html"
 AXES_ENABLE_ADMIN = False  # no Django admin site in this project
-# Number of reverse proxies in front of Gunicorn (0 locally, 1 behind Caddy, Nginx or Render).
-# Used for the client IP in lockouts and audit entries; set it right or IPs can be spoofed.
-AXES_IPWARE_PROXY_COUNT = env.int("DJANGO_PROXY_COUNT", default=0) or None
-# Right-most: take the address our own proxy appended. Left-most would trust whatever the
-# client wrote into X-Forwarded-For, so anyone could fake their IP.
-AXES_IPWARE_PROXY_ORDER = "right-most"
-AXES_IPWARE_META_PRECEDENCE_ORDER = (
-    ("HTTP_X_FORWARDED_FOR", "REMOTE_ADDR") if AXES_IPWARE_PROXY_COUNT else ("REMOTE_ADDR",)
-)
+# Number of reverse proxies in front of Gunicorn (0 locally, 1 behind Caddy, Nginx or Render),
+# each appending one X-Forwarded-For entry. Decides the client IP for lockouts and the audit
+# log (apps/core/client_ip.py); a wrong value lets clients fake their IP.
+TRUSTED_PROXY_COUNT = env.int("DJANGO_PROXY_COUNT", default=0)
+AXES_CLIENT_IP_CALLABLE = "apps.core.client_ip.client_ip"
 
 # Cookies and headers that are safe in every environment.
 SESSION_COOKIE_HTTPONLY = True

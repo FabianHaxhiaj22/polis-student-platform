@@ -40,8 +40,8 @@ MATRIX: dict[str, tuple[dict[str, str], dict[str, int]]] = {
     ),
     # Signed-in users are sent on to their dashboard.
     "accounts:login": ({}, {ANON: 200, STU: 302, OSTU: 302, PROF: 302, OPROF: 302, ADM: 302}),
-    # POST only; anonymous users are sent to login first.
-    "accounts:logout": ({}, {ANON: 302, STU: 405, OSTU: 405, PROF: 405, OPROF: 405, ADM: 405}),
+    # POST only, for everyone (an expired session can still press "Log out").
+    "accounts:logout": ({}, {ANON: 405, STU: 405, OSTU: 405, PROF: 405, OPROF: 405, ADM: 405}),
     "accounts:password_reset": (
         {},
         {ANON: 200, STU: 200, OSTU: 200, PROF: 200, OPROF: 200, ADM: 200},

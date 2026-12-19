@@ -78,6 +78,15 @@ def test_session_key_rotates_on_login(client: Client, student: User) -> None:
 
 
 @pytest.mark.django_db
+def test_logout_with_an_expired_session_just_goes_to_login(client: Client) -> None:
+    """Regression: logout required login, so this bounced through login to a GET (405)."""
+    response = client.post(reverse("accounts:logout"))
+    assert response.status_code == 302
+    assert response["Location"] == LOGIN
+    assert not AuditLog.objects.filter(action=AuditAction.LOGOUT).exists()
+
+
+@pytest.mark.django_db
 def test_logout_is_post_only_ends_session_and_is_audited(client: Client, student: User) -> None:
     client.force_login(student)
     assert client.get(reverse("accounts:logout")).status_code == 405

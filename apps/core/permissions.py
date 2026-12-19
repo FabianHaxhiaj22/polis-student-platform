@@ -8,8 +8,9 @@ Every view carries exactly one access policy:
   with one of the listed roles.
 
 Anonymous users are redirected to login (302); signed-in users with the wrong role get 403.
-`DenyByDefaultMiddleware` returns 403 for any view without a policy, and the access-matrix
-meta-test fails for it. Never write `if user.role == ...` checks in views; add a policy here.
+`DenyByDefaultMiddleware` checks every policy again before the view runs (so a decorator or
+mixin that somehow doesn't run can't open a view) and refuses any view without a policy; the
+access-matrix meta-test fails for it too. Never write `if user.role == ...` checks in views.
 """
 
 from collections.abc import Callable, Iterable
@@ -20,6 +21,7 @@ from typing import Any, ClassVar
 from django.contrib.auth.views import redirect_to_login
 from django.core.exceptions import ImproperlyConfigured, PermissionDenied
 from django.http import HttpRequest, HttpResponse
+from django.views import View
 
 from apps.accounts.models import Role
 
@@ -101,6 +103,12 @@ class RoleRequiredMixin:
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
         super().__init_subclass__(**kwargs)
+        mro = cls.__mro__
+        if View in mro and mro.index(View) < mro.index(RoleRequiredMixin):
+            # View.dispatch doesn't call super(), so the mixin's check would never run.
+            raise ImproperlyConfigured(
+                f"{cls.__name__}: put RoleRequiredMixin before View in the base classes."
+            )
         if cls.allowed_roles:
             setattr(
                 cls,

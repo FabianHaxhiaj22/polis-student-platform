@@ -1,6 +1,6 @@
 from django.urls import path
 
-from apps.core.permissions import login_required_view, public_view
+from apps.core.permissions import public_view
 
 from . import views
 
@@ -8,7 +8,9 @@ app_name = "accounts"
 
 urlpatterns = [
     path("login/", public_view(views.LoginView.as_view()), name="login"),
-    path("logout/", login_required_view(views.LogoutView.as_view()), name="logout"),
+    # Public: with an expired session, "Log out" must just land on the login page. Requiring
+    # login here would send the user through login and back to a GET on logout (405).
+    path("logout/", public_view(views.LogoutView.as_view()), name="logout"),
     path(
         "password-reset/",
         public_view(views.PasswordResetView.as_view()),

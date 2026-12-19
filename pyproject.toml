@@ -10,7 +10,7 @@ dependencies = [
     "gunicorn>=27.0.1",
     "psycopg[binary]>=3.3.10",
     "whitenoise>=6.12.0",
-    "django-axes[ipware]~=9.1",
+    "django-axes~=9.1",
 ]
 
 [dependency-groups]
