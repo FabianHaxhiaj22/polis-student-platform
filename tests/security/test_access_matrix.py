@@ -85,6 +85,16 @@ MATRIX: dict[str, tuple[dict[str, str], dict[str, int]]] = {
         {"token": FILE_TOKEN},
         {ANON: 302, STU: 200, OSTU: 403, PROF: 403, OPROF: 403, ADM: 403},
     ),
+    # Upload form: the course's own professor only; another professor gets 404 (not their course).
+    "courses:material_upload": (
+        {"pk": COURSE_ID},
+        {ANON: 302, STU: 403, OSTU: 403, PROF: 200, OPROF: 404, ADM: 403},
+    ),
+    # POST only (a GET is 405 for professors). Students and admins are refused first.
+    "courses:material_delete": (
+        {"pk": MATERIAL_ID},
+        {ANON: 302, STU: 403, OSTU: 403, PROF: 405, OPROF: 405, ADM: 403},
+    ),
     "core:health": ({}, {ANON: 200, STU: 200, OSTU: 200, PROF: 200, OPROF: 200, ADM: 200}),
     "core:home": ({}, {ANON: 302, STU: 302, OSTU: 302, PROF: 302, OPROF: 302, ADM: 302}),
     "core:student_dashboard": (

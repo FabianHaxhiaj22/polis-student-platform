@@ -1,15 +1,19 @@
 import logging
 
+from django.contrib import messages
 from django.core.exceptions import PermissionDenied
 from django.http import FileResponse, Http404, HttpRequest, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils.text import slugify
+from django.utils.translation import gettext as _
 from django.views.decorators.cache import never_cache
-from django.views.decorators.http import require_safe
+from django.views.decorators.http import require_POST, require_safe
 
 from apps.accounts.models import Role
 from apps.core.permissions import role_required
 
+from . import services
+from .forms import MaterialForm
 from .models import MATERIAL_EXTENSIONS, Course, Material
 from .signing import make_file_token, read_file_token
 
@@ -78,3 +82,35 @@ def material_file(request: HttpRequest, token: str) -> HttpResponse:
     response = FileResponse(stored, as_attachment=True, filename=filename)
     response["X-Content-Type-Options"] = "nosniff"
     return response
+
+
+@role_required(Role.PROFESSOR)
+@never_cache
+def material_upload(request: HttpRequest, pk: int) -> HttpResponse:
+    """A professor adds a material to a course they teach (any other course is a 404)."""
+    course = get_object_or_404(Course.objects.visible_to(request.user), pk=pk)
+    form = MaterialForm(request.POST or None, request.FILES or None)
+    if request.method == "POST" and form.is_valid():
+        services.upload_material(
+            course,
+            request.user,
+            form.cleaned_data["title"],
+            form.cleaned_data["file"],
+            request=request,
+        )
+        messages.success(request, _("The material was added."))
+        return redirect("courses:detail", pk=course.pk)
+    return render(request, "courses/material_form.html", {"course": course, "form": form})
+
+
+@role_required(Role.PROFESSOR)
+@require_POST
+def material_delete(request: HttpRequest, pk: int) -> HttpResponse:
+    """A professor removes a material from one of their own courses."""
+    material = get_object_or_404(
+        Material.objects.visible_to(request.user).select_related("course"), pk=pk
+    )
+    course_pk = material.course_id
+    services.delete_material(material, request.user, request=request)
+    messages.success(request, _("The material was removed."))
+    return redirect("courses:detail", pk=course_pk)

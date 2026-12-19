@@ -9,10 +9,12 @@ from dataclasses import dataclass
 
 import pytest
 import time_machine
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import Client
 from django.urls import reverse
 
 from apps.accounts.models import User
+from apps.core.models import AuditLog
 from apps.courses.models import Course, Enrolment, Material
 from apps.courses.signing import make_file_token
 from tests.factories import CourseFactory, EnrolmentFactory, MaterialFactory
@@ -133,3 +135,42 @@ def test_a_link_for_one_material_cannot_be_swapped_for_another(
     response = client_for("student").get(reverse("courses:material_file", kwargs={"token": forged}))
 
     assert response.status_code == 403
+
+
+# --- upload and delete: other people's courses and materials ---
+
+
+def upload_to(client: Client, course: Course):
+    return client.post(
+        reverse("courses:material_upload", kwargs={"pk": course.pk}),
+        {"title": "Planted", "file": SimpleUploadedFile("x.pdf", b"%PDF-1.4 x")},
+    )
+
+
+@pytest.mark.parametrize("kind", ["other_professor", "student", "other_student", "admin_user"])
+@pytest.mark.django_db
+def test_only_the_courses_own_professor_can_upload(
+    client_for: Callable[[str], Client], world: World, kind: str
+) -> None:
+    client = client_for(kind)
+    form = client.get(reverse("courses:material_upload", kwargs={"pk": world.course_a.pk}))
+    response = upload_to(client, world.course_a)
+
+    assert_leaks_nothing(form)
+    assert response.status_code in {403, 404}
+    assert not Material.objects.filter(title="Planted").exists()
+    assert not AuditLog.objects.filter(action="courses.material_uploaded").exists()
+
+
+@pytest.mark.parametrize("kind", ["other_professor", "student", "other_student", "admin_user"])
+@pytest.mark.django_db
+def test_only_the_courses_own_professor_can_delete(
+    client_for: Callable[[str], Client], world: World, kind: str
+) -> None:
+    response = client_for(kind).post(
+        reverse("courses:material_delete", kwargs={"pk": world.material_a.pk})
+    )
+
+    assert response.status_code in {403, 404}
+    assert Material.objects.filter(pk=world.material_a.pk).exists()
+    assert not AuditLog.objects.filter(action="courses.material_deleted").exists()

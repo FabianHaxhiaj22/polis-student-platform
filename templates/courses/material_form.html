@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% load i18n %}
+{% block title %}{% translate "Add a material" %} · {% translate "Polis Student Platform" %}{% endblock %}
+{% block content %}
+<p class="text-sm"><a href="{% url 'courses:detail' course.pk %}" class="text-sky-800 underline focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-600">{{ course.code }} {{ course.title }}</a></p>
+<h1 class="mt-2 text-2xl font-semibold tracking-tight">{% translate "Add a material" %}</h1>
+<form method="post" enctype="multipart/form-data" class="mt-4 max-w-md space-y-4">
+  {% csrf_token %}
+  {{ form.non_field_errors }}
+  {% for field in form %}
+  <div>
+    <label for="{{ field.id_for_label }}" class="block text-sm font-medium">{{ field.label }}</label>
+    <input type="{{ field.field.widget.input_type }}" name="{{ field.html_name }}" id="{{ field.id_for_label }}"{% if field.name == "file" %} accept=".pdf,.pptx,.docx,.png,.jpg"{% else %} value="{{ field.value|default_if_none:'' }}" maxlength="200"{% endif %} required class="mt-1 block w-full rounded-lg border border-slate-300 bg-white p-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-600">
+    {% for error in field.errors %}<p class="mt-1 text-sm text-red-700">{{ error }}</p>{% endfor %}
+  </div>
+  {% endfor %}
+  <p class="text-sm text-slate-600">{% translate "PDF, PPTX, DOCX, PNG or JPG, up to 20 MB." %}</p>
+  <button type="submit" class="rounded-lg bg-sky-800 px-4 py-2 font-medium text-white hover:bg-sky-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-600">{% translate "Upload" %}</button>
+</form>
+{% endblock %}

@@ -34,6 +34,7 @@ class AuditAction(StrEnum):
     RECOVERY_CODE_USED = "mfa.recovery_code_used"
     MFA_RESET = "mfa.reset"
     MATERIAL_UPLOADED = "courses.material_uploaded"
+    MATERIAL_DELETED = "courses.material_deleted"
     GRADE_CREATED = "grades.grade_created"
     GRADE_UPDATED = "grades.grade_updated"
 
