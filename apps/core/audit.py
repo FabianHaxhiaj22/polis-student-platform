@@ -24,6 +24,8 @@ class AuditAction(StrEnum):
     LOCKOUT = "auth.lockout"
     RESET_REQUESTED = "auth.password_reset_requested"
     RESET_COMPLETED = "auth.password_reset_completed"
+    USER_CREATED = "accounts.user_created"
+    USER_UPDATED = "accounts.user_updated"
 
 
 def client_ip(request: HttpRequest | None) -> str | None:

@@ -34,6 +34,7 @@ uv run pre-commit install                       # first time only: ruff + gitlea
 docker compose up -d db                         # local Postgres only (127.0.0.1:5432)
 uv run python manage.py migrate
 uv run python manage.py createsuperuser         # an admin-role account (email + name)
+DEMO_PASSWORD='<choose one>' uv run python manage.py create_demo_accounts  # student@, professor@, admin@polis-demo.example (DEMO_MODE only)
 uv run python manage.py seed_demo               # synthetic demo data (safe to re-run)
 uv run python manage.py runserver
 
@@ -141,14 +142,17 @@ Owners: Fabian owns auth, MFA, RBAC, audit log and hardening. Erdiona owns timet
 Neither Fabian nor Erdiona reads code, so automated review replaces human approval. Before merging **any** PR:
 
 1. CI is green on the PR's latest commit.
-2. Run `/code-review <PR number>` and `/security-review` (with the PR branch checked out).
+2. Run `/code-review <PR number>` and `/security-review` (with the PR branch checked out). Both must cover **the PR's own diff against its base** (`git diff origin/dev...HEAD` for PRs to `dev`). `/security-review` diffs against `main` by default, which drags in everything already on `dev`, so tell its review sub-task to use that range.
 3. Post one PR comment summarising both reviews: each finding, its severity, and the outcome (fixed in which commit, deferred to which milestone and why, or not a problem and why).
 4. Fix every high-severity finding (`/code-review` "important" or security-relevant, `/security-review` HIGH) with a regression test, push, and wait for CI to be green again. Lower-severity findings are fixed or recorded with a reason (SECURITY.md "Known limitations" for security ones).
-5. Merge with a merge commit (`gh pr merge <n> --merge`), never squash or rebase. Keep `dev`; delete only the feature branch if asked.
+5. If step 4 pushed fixes, run both reviews again on the fix commits (`git diff <reviewed sha>..HEAD`) and add the result to the PR (a second comment or an edit). Repeat until no high-severity finding is open. Fix code is never merged unreviewed.
+6. Merge with a merge commit (`gh pr merge <n> --merge`), never squash or rebase. Keep `dev`; delete only the feature branch if asked.
 
 Never merge with a high-severity finding open, a red or pending check, or an unposted review summary. If a fix would weaken a security rule or a security test, stop and ask Fabian.
 
-Erdiona's role is **manual user testing in the browser**: when a milestone's PRs are on `dev`, she tests the milestone with the demo accounts (local `docker compose up`, later the demo site) against its "done when" line. Problems become GitHub issues. `dev` is merged into `main` only after her test passes.
+This review is a written rule, not something GitHub enforces: branch protection only sees CI, so anyone with Write access could merge a green PR without it (recorded in SECURITY.md).
+
+Erdiona's role is **manual user testing in the browser**: when a milestone's PRs are on `dev`, she tests the milestone with the demo accounts against its "done when" line, locally (`docker compose up --build`, then `docker compose exec -e DEMO_PASSWORD='<choose one>' app python manage.py create_demo_accounts`) and later on the demo site. Problems become GitHub issues. `dev` is merged into `main` only after her test passes.
 
 ## Definition of done
 

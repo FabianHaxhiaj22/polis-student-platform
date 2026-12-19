@@ -30,6 +30,7 @@ uv run pre-commit install
 docker compose up -d db         # Postgres only, on 127.0.0.1:5432
 uv run python manage.py migrate
 uv run python manage.py createsuperuser   # admin-role account, synthetic details only
+DEMO_PASSWORD='<choose one>' uv run python manage.py create_demo_accounts   # 3 demo logins
 uv run python manage.py runserver
 ```
 
