@@ -26,6 +26,10 @@ class AuditAction(StrEnum):
     RESET_COMPLETED = "auth.password_reset_completed"
     USER_CREATED = "accounts.user_created"
     USER_UPDATED = "accounts.user_updated"
+    MFA_ENABLED = "mfa.enabled"
+    MFA_VERIFIED = "mfa.verified"
+    MFA_FAILED = "mfa.failed"
+    MFA_LOCKED = "mfa.locked"
 
 
 def client_ip(request: HttpRequest | None) -> str | None:

@@ -1,7 +1,8 @@
 """Shared fixtures: one user per kind in the access matrix.
 
-M2 adds MFA: professor and admin fixtures will then log in with MFA verified through a helper
-in tests/helpers.py. Ownership links (enrolments, courses) arrive with the M3 data model.
+Professors and admins must use MFA, so `client_for` signs them in with MFA already verified
+(tests/helpers.py). Tests about the MFA step itself build their own clients.
+Ownership links (enrolments, courses) arrive with the M3 data model.
 """
 
 from collections.abc import Callable
@@ -9,9 +10,11 @@ from collections.abc import Callable
 import pytest
 from django.test import Client
 
+from apps.accounts.mfa import mfa_required
 from apps.accounts.models import User
 
 from .factories import AdminFactory, ProfessorFactory, StudentFactory
+from .helpers import login_with_mfa
 
 USER_KINDS = (
     "anonymous",
@@ -53,8 +56,13 @@ def client_for(request: pytest.FixtureRequest, client: Client) -> Callable[[str]
     """Return a test client signed in as the given user kind (or anonymous)."""
 
     def make(kind: str) -> Client:
-        if kind != "anonymous":
-            client.force_login(request.getfixturevalue(kind))
+        if kind == "anonymous":
+            return client
+        user = request.getfixturevalue(kind)
+        if mfa_required(user):
+            login_with_mfa(client, user)
+        else:
+            client.force_login(user)
         return client
 
     return make

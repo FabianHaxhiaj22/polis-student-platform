@@ -30,6 +30,8 @@ INSTALLED_APPS = [
     "django.contrib.staticfiles",
     "django.forms",
     "axes",
+    "django_otp",
+    "django_otp.plugins.otp_totp",
     "apps.accounts",
     "apps.core",
 ]
@@ -42,6 +44,8 @@ MIDDLEWARE = [
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
+    # Adds request.user.is_verified(): True once a TOTP code was accepted in this session.
+    "django_otp.middleware.OTPMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
     "apps.core.middleware.DenyByDefaultMiddleware",
@@ -111,6 +115,16 @@ AUTH_PASSWORD_VALIDATORS = [
     {"NAME": "django.contrib.auth.password_validation.CommonPasswordValidator"},
     {"NAME": "django.contrib.auth.password_validation.NumericPasswordValidator"},
 ]
+
+# MFA (TOTP, django-otp). Required for professors and admins, optional for students
+# (apps/accounts/mfa.py). Wrong codes: django-otp waits 1, 2, 4, 8 ... seconds between tries,
+# and after MFA_LOCK_FAILURES wrong codes in a row we end the session and lock MFA for
+# MFA_LOCK_TIME, doubling with each further lock in 24 hours up to MFA_LOCK_MAX.
+OTP_TOTP_ISSUER = env("DJANGO_OTP_ISSUER", default="Polis Student Platform")
+OTP_TOTP_THROTTLE_FACTOR = 1
+MFA_LOCK_FAILURES = 5
+MFA_LOCK_TIME = timedelta(minutes=15)
+MFA_LOCK_MAX = timedelta(hours=24)
 
 # Internationalisation: English in code, UI strings through gettext so Albanian can be added.
 LANGUAGE_CODE = "en"

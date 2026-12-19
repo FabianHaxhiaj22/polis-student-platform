@@ -8,6 +8,7 @@ from apps.core.audit import AuditAction
 from apps.core.models import AuditLog
 from config.settings import base as base_settings
 from tests.factories import TEST_PASSWORD, StudentFactory
+from tests.helpers import current_code, give_authenticator
 
 LOGIN = reverse("accounts:login")
 GENERIC_ERROR = b"Please enter a correct"
@@ -18,19 +19,33 @@ def login(client: Client, email: str, password: str = TEST_PASSWORD, **extra: st
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize(
-    ("role", "dashboard"),
-    [
-        (Role.STUDENT, "core:student_dashboard"),
-        (Role.PROFESSOR, "core:professor_dashboard"),
-        (Role.ADMIN, "core:staff_dashboard"),
-    ],
-)
-def test_login_lands_on_own_dashboard(client: Client, role: Role, dashboard: str) -> None:
-    user = StudentFactory(role=role)
+def test_student_login_lands_on_own_dashboard(client: Client) -> None:
+    user = StudentFactory()
 
     response = login(client, user.email, follow=True)
 
+    assert response.redirect_chain[-1][0] == reverse("core:student_dashboard")
+    assert response.status_code == 200
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("role", "dashboard"),
+    [(Role.PROFESSOR, "core:professor_dashboard"), (Role.ADMIN, "core:staff_dashboard")],
+)
+def test_staff_login_needs_the_mfa_code_before_the_dashboard(
+    client: Client, role: Role, dashboard: str
+) -> None:
+    user = StudentFactory(role=role)
+    device = give_authenticator(user)
+
+    response = login(client, user.email, follow=True)
+    assert response.redirect_chain[-1][0].startswith(reverse("accounts:mfa_verify"))
+    assert client.get(reverse(dashboard)).status_code == 302  # still blocked
+
+    response = client.post(
+        response.redirect_chain[-1][0], {"code": current_code(device)}, follow=True
+    )
     assert response.redirect_chain[-1][0] == reverse(dashboard)
     assert response.status_code == 200
 

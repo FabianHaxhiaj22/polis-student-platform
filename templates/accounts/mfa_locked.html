@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% load i18n %}
+{% block title %}{% translate "Too many wrong codes" %} · {% translate "Polis Student Platform" %}{% endblock %}
+{% block content %}
+<section class="mx-auto max-w-sm rounded-2xl border border-slate-200 bg-white p-8 shadow-sm">
+  <h1 class="mb-3 text-2xl font-semibold tracking-tight">{% translate "Too many wrong codes" %}</h1>
+  <p>{% translate "You have been logged out and two-step login is paused for this account for 15 minutes. If you no longer have your authenticator app, ask an administrator to reset it." %}</p>
+  <p class="mt-4 text-sm"><a href="{% url 'accounts:login' %}" class="text-sky-800 underline">{% translate "Back to login" %}</a></p>
+</section>
+{% endblock %}
