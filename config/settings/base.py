@@ -99,7 +99,11 @@ PASSWORD_HASHERS = [
 PASSWORD_RESET_TIMEOUT = 60 * 60  # reset links expire after 1 hour (and are single-use)
 
 AUTH_PASSWORD_VALIDATORS = [
-    {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},
+    {
+        # Our User has `name`, not first_name/last_name, so list the fields Django should compare.
+        "NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator",
+        "OPTIONS": {"user_attributes": ("email", "name")},
+    },
     {
         "NAME": "django.contrib.auth.password_validation.MinimumLengthValidator",
         "OPTIONS": {"min_length": 12},

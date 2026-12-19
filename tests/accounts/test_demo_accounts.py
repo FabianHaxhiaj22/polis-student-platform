@@ -30,7 +30,7 @@ def test_rerun_refreshes_instead_of_duplicating(monkeypatch: pytest.MonkeyPatch)
     monkeypatch.setenv("DEMO_PASSWORD", DEMO_PW)
     call_command("create_demo_accounts")
     student = User.objects.get(email="student@polis-demo.example")
-    student.role, student.is_active = Role.ADMIN, False
+    student.role = Role.ADMIN
     student.save()
 
     monkeypatch.setenv("DEMO_PASSWORD", DEMO_PW + "-new")
@@ -38,7 +38,7 @@ def test_rerun_refreshes_instead_of_duplicating(monkeypatch: pytest.MonkeyPatch)
 
     assert User.objects.count() == 3
     student.refresh_from_db()
-    assert (student.role, student.is_active) == (Role.STUDENT, True)
+    assert student.role == Role.STUDENT
     assert student.check_password(DEMO_PW + "-new")
     assert AuditLog.objects.filter(action=AuditAction.USER_UPDATED).count() == 3
 
@@ -98,3 +98,55 @@ def test_deploy_check_warns_while_demo_mode_is_on() -> None:
     assert [m.id for m in check_demo_mode(None)] == ["core.W001"]
     with override_settings(DEMO_MODE=False):
         assert check_demo_mode(None) == []
+
+
+@pytest.mark.django_db
+def test_rerun_audits_only_the_fields_that_changed(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DEMO_PASSWORD", DEMO_PW)
+    call_command("create_demo_accounts")
+    User.objects.filter(email="admin@polis-demo.example").update(name="Renamed Admin")
+
+    call_command("create_demo_accounts")
+
+    updates = {e.target_id: e for e in AuditLog.objects.filter(action=AuditAction.USER_UPDATED)}
+    admin = User.objects.get(email="admin@polis-demo.example")
+    student = User.objects.get(email="student@polis-demo.example")
+    assert updates[str(admin.pk)].before == {"name": "Renamed Admin"}
+    assert updates[str(admin.pk)].after["name"] == "DEMO Admin"
+    assert "role" not in updates[str(admin.pk)].after
+    assert updates[str(student.pk)].before == {}
+    assert updates[str(student.pk)].after["credentials_reset"] is True
+
+
+@pytest.mark.django_db
+def test_rerun_keeps_a_deactivated_account_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DEMO_PASSWORD", DEMO_PW)
+    call_command("create_demo_accounts")
+    User.objects.filter(email="admin@polis-demo.example").update(is_active=False)
+
+    monkeypatch.setenv("DEMO_PASSWORD", DEMO_PW + "-new")
+    call_command("create_demo_accounts")
+
+    admin = User.objects.get(email="admin@polis-demo.example")
+    assert admin.is_active is False
+    assert admin.check_password(DEMO_PW)  # untouched, not even the password
+    assert not AuditLog.objects.filter(
+        action=AuditAction.USER_UPDATED, target_id=str(admin.pk)
+    ).exists()
+
+
+@pytest.mark.django_db
+def test_reactivate_flag_turns_a_deactivated_account_back_on(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("DEMO_PASSWORD", DEMO_PW)
+    call_command("create_demo_accounts")
+    User.objects.filter(email="admin@polis-demo.example").update(is_active=False)
+
+    call_command("create_demo_accounts", "--reactivate")
+
+    admin = User.objects.get(email="admin@polis-demo.example")
+    assert admin.is_active is True
+    entry = AuditLog.objects.get(action=AuditAction.USER_UPDATED, target_id=str(admin.pk))
+    assert entry.before == {"is_active": False}
+    assert entry.after["is_active"] is True

@@ -3,6 +3,8 @@
     DEMO_PASSWORD='<choose one>' uv run python manage.py create_demo_accounts
     docker compose exec -e DEMO_PASSWORD='<choose one>' app python manage.py create_demo_accounts
 
+An account an admin deactivated stays deactivated (and untouched) unless --reactivate is given.
+
 The password comes only from the DEMO_PASSWORD environment variable, never from the repo.
 Runs only when DEMO_MODE is on. Production settings default it to off, so a real install has
 to opt in on purpose before this command does anything.
@@ -15,7 +17,7 @@ from typing import Any
 from django.conf import settings
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
-from django.core.management.base import BaseCommand, CommandError
+from django.core.management.base import BaseCommand, CommandError, CommandParser
 from django.db import transaction
 
 from apps.accounts.models import Role, User
@@ -38,6 +40,13 @@ def _os_user() -> str:
 
 class Command(BaseCommand):
     help = "Create or refresh the student, professor and admin demo accounts (DEMO_MODE only)."
+
+    def add_arguments(self, parser: CommandParser) -> None:
+        parser.add_argument(
+            "--reactivate",
+            action="store_true",
+            help="Also turn back on demo accounts that an admin deactivated.",
+        )
 
     def handle(self, *args: Any, **options: Any) -> None:
         if not settings.DEMO_MODE:
@@ -66,9 +75,20 @@ class Command(BaseCommand):
                         after={"role": role.value, **source},
                     )
                     state = "created"
+                elif not user.is_active and not options["reactivate"]:
+                    self.stderr.write(
+                        f"skipped: {email} is deactivated (pass --reactivate to turn it back on)"
+                    )
+                    continue
                 else:
-                    before = {"role": user.role, "is_active": user.is_active}
-                    user.name, user.role, user.is_active = name, role, True
+                    wanted = {"name": name, "role": role.value, "is_active": True}
+                    before = {
+                        field: getattr(user, field)
+                        for field, value in wanted.items()
+                        if getattr(user, field) != value
+                    }
+                    for field, value in wanted.items():
+                        setattr(user, field, value)
                     user.set_password(password)
                     user.save()
                     log_event(
@@ -76,8 +96,7 @@ class Command(BaseCommand):
                         target=user,
                         before=before,
                         after={
-                            "role": role.value,
-                            "is_active": True,
+                            **{field: wanted[field] for field in before},
                             "credentials_reset": True,
                             **source,
                         },
