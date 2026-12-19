@@ -32,4 +32,5 @@ htmlcov/
 .DS_Store
 
 # Claude Code: personal settings stay local; shared .claude/ files are committed
+.claude/handoff.md
 .claude/settings.local.json

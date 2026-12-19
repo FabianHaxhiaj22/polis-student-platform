@@ -179,3 +179,4 @@ A task is done only when all of these are true:
 - Keep command output short: pipe long output through `tail`, `head` or `grep` (for example `pytest -q 2>&1 | tail -3`). Show full output only when diagnosing a failure.
 - Commit normally so the pre-commit hooks run. Never use `--no-verify`.
 - Don't touch files outside the task. Don't run destructive commands (dropping databases, deleting branches, `rm -rf`) without asking.
+- Start each milestone with `/milestone M<n>` (`.claude/skills/milestone/SKILL.md`). A PostToolUse hook (`.claude/hooks/ruff_after_edit.py`) runs ruff format and ruff check --fix on each edited `.py` file; it never blocks, it only reports what ruff couldn't fix.
