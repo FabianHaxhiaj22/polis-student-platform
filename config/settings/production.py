@@ -4,6 +4,10 @@ Everything comes from environment variables. HTTPS ends at Caddy, Nginx or Rende
 which forward requests to Gunicorn with X-Forwarded-Proto set.
 """
 
+from typing import Any
+
+from environ import Env
+
 from .base import *  # noqa: F403
 from .base import STORAGES, env
 
@@ -29,20 +33,29 @@ STORAGES = {
     "staticfiles": {"BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage"},
 }
 
-# SMTP by default (the university's mail server). The Render demo may set
-# DJANGO_EMAIL_BACKEND=django.core.mail.backends.console.EmailBackend.
-MAILERS = {
-    "default": {
-        "BACKEND": env(
-            "DJANGO_EMAIL_BACKEND", default="django.core.mail.backends.smtp.EmailBackend"
-        ),
+SMTP_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
+
+
+def default_mailer(environ: Env = env) -> dict[str, Any]:
+    """SMTP by default (the university's mail server), configured from DJANGO_EMAIL_*.
+
+    Other backends (for example the console backend on the Render demo or in local compose)
+    get no OPTIONS: they refuse SMTP options such as host and port.
+    """
+    backend = environ("DJANGO_EMAIL_BACKEND", default=SMTP_BACKEND)
+    if backend != SMTP_BACKEND:
+        return {"BACKEND": backend}
+    return {
+        "BACKEND": backend,
         "OPTIONS": {
-            "host": env("DJANGO_EMAIL_HOST", default="localhost"),
-            "port": env.int("DJANGO_EMAIL_PORT", default=587),
-            "username": env("DJANGO_EMAIL_HOST_USER", default=""),
-            "password": env("DJANGO_EMAIL_HOST_PASSWORD", default=""),
-            "use_tls": env.bool("DJANGO_EMAIL_USE_TLS", default=True),
+            "host": environ("DJANGO_EMAIL_HOST", default="localhost"),
+            "port": environ.int("DJANGO_EMAIL_PORT", default=587),
+            "username": environ("DJANGO_EMAIL_HOST_USER", default=""),
+            "password": environ("DJANGO_EMAIL_HOST_PASSWORD", default=""),
+            "use_tls": environ.bool("DJANGO_EMAIL_USE_TLS", default=True),
         },
-    },
-}
+    }
+
+
+MAILERS = {"default": default_mailer()}
 DEFAULT_FROM_EMAIL = env("DJANGO_DEFAULT_FROM_EMAIL", default="noreply@localhost")
