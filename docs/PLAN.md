@@ -66,13 +66,13 @@ Each ends in merged PRs to `dev` with tests, green CI and an automated review (`
 | M0 | **Done 2026-12-19.** Kickoff: `/project-kickoff` (Django, public, MIT), Erdiona as collaborator, `main` + `dev` protected, CI skeleton, this file, `.env.example`, compose file | Empty app starts with `docker compose up`, CI green |
 | M1 | **Done 2026-12-19** (PR #2). Auth and roles: custom User, Argon2id, login/logout, password reset (console email), axes lockout, permission helper, AuditLog | Tests prove each role is blocked from the others' pages |
 | M2 | **Done 2026-12-19** (PR #5 and the recovery-codes PR). MFA: TOTP setup with QR, hashed recovery codes, required for professors and admins | A professor can't reach any page without MFA |
-| M3 | Data model and seed: all tables, `CourseSource` adapter, `seed_demo` | `seed_demo` runs twice without duplicates |
+| M3 | **Done 2026-12-19.** Data model and seed: all tables, `CourseSource` adapter, `seed_demo` | `seed_demo` runs twice without duplicates |
 | M4 | Today, timetable, map | A seeded student sees only their own lessons |
 | M5 | Courses, materials, announcements, storage with signed URLs | A non-enrolled student gets 403 on a material link |
 | M6 | Grades: entry, view, audit with old/new value | All IDOR tests fail safely |
 | M7 | Staff pages: users, rooms, timetable, audit log viewer with filters | Every staff page is in the access matrix and admin-only |
 | M8 | Demo deploy and security hardening: deploy the demo to Render (Neon Postgres, R2 files; recheck the free tiers first, they change often), CSP and headers, OWASP checklist, scans in CI, ZAP baseline on the live demo | The demo runs on Render with synthetic data, and `docs/SECURITY.md` lists every check and its result |
-| M9 | Polish: responsive pass, optional Albanian/English toggle, README with screenshots and demo video, demo accounts page, `deploy/INSTALL.md` | INSTALL.md tested from scratch on a clean Linux machine with no internet after images are pulled |
+| M9 | Polish: friendly, styled 403/404/500 pages, responsive pass, optional Albanian/English toggle, README with screenshots and demo video, demo accounts page, `deploy/INSTALL.md` | INSTALL.md tested from scratch on a clean Linux machine with no internet after images are pulled |
 | M10 | Pitch: slides, 5-minute live demo script, rehearsal, meeting | Pitch delivered |
 
 ## Ownership
@@ -120,3 +120,7 @@ Work is tracked in GitHub Issues with one GitHub milestone per M-step; each issu
 - 2026-12-19 (M1): Human code review replaced by automated review, because neither of us reads code. Branch protection now requires 0 approvals but still a PR, all CI checks, no force-push, no deletion and no admin bypass. Before each merge: `/code-review`, `/security-review`, a summary PR comment, high-severity fixes. Erdiona tests each milestone in the browser.
 - 2026-12-19 (M1): Client IPs come from our own resolver (N-th `X-Forwarded-For` entry from the right for N proxies) instead of django-ipware, whose strict mode returned no IP behind a single proxy (found by the automated review of PR #2).
 - 2026-12-19 (M0): HSTS starts at 1 hour (raise after HTTPS is confirmed on the real host). HSTS preload stays off and its check (security.W021) is silenced: preloading commits the whole domain, so it is the university's call.
+- 2026-12-19 (M3): No Django admin for the new tables either. It would need `is_staff` on the user model, would bypass the permission helper, and an admin edit of a grade would skip its audit row. Admins edit data on the M7 staff pages.
+- 2026-12-19 (M3): Grades are created and changed only through `apps/grades/services.record_grade`, which writes the audit row.
+- 2026-12-19 (M3): The demo seed uses placeholder building, room and programme names (`apps/courses/sources/seed.py`) until Erdiona's real ones arrive. Rows are matched by name, so renaming them needs an empty demo database (`docker compose down -v`), not just a re-run.
+- 2026-12-19 (M3): Demo seed size: 2 buildings, 15 rooms, 3 programmes, 12 courses, 6 professors, 40 students. Only the three demo accounts can log in.

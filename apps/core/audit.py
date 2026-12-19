@@ -33,6 +33,8 @@ class AuditAction(StrEnum):
     RECOVERY_CODES_CREATED = "mfa.recovery_codes_created"
     RECOVERY_CODE_USED = "mfa.recovery_code_used"
     MFA_RESET = "mfa.reset"
+    GRADE_CREATED = "grades.grade_created"
+    GRADE_UPDATED = "grades.grade_updated"
 
 
 def client_ip(request: HttpRequest | None) -> str | None:
