@@ -1,7 +1,10 @@
 """Builds the demo university for `manage.py seed_demo`. Synthetic data only.
 
-Safe to run again: every row is looked up by a natural key first, and grades, files and rows
-someone edited are left alone. Seeded people get no password, so they can't log in; the three
+Safe to run again: every row is looked up first, so nothing is duplicated. Grades, files,
+rooms and lessons someone changed are left alone; seeded course, material and announcement
+texts (and who teaches a seeded course) are reset to the seed's values.
+
+Seeded people get no password, so they can't log in; the three
 demo accounts (create_demo_accounts) are linked in when they exist."""
 
 import random
@@ -113,41 +116,71 @@ def _people() -> tuple[list[User], list[User]]:
     return people[:PROFESSOR_COUNT], people[PROFESSOR_COUNT:]
 
 
-def _timetable(courses: list[Course], rooms: list[Room], first_day: date, last_day: date) -> None:
-    """Two slots a week per course, with no room, professor or programme clash.
-
-    The plan is worked out the same way whether or not the demo professor exists yet."""
-    rng = random.Random(f"{SEED}:timetable")  # noqa: S311  # nosec B311
-    blocks = [(day, times) for day in WEEKDAYS for times in SLOT_TIMES]
-    busy: set[tuple[object, ...]] = set()  # (who, weekday, start)
-    for position, course in enumerate(courses):
-        who = [("programme", course.programme_id), ("professor", position % PROFESSOR_COUNT)]
+def _who(slot_course: Course, room_id: int, position: int | None) -> set[tuple[str, object]]:
+    """Everything a lesson occupies. Seed courses also count their seeded professor group, so
+    the plan is the same whether or not the demo professor exists yet."""
+    keys: set[tuple[str, object]] = {
+        ("room", room_id),
+        ("programme", slot_course.programme_id),
+        ("professor", slot_course.professor_id),
+    }
+    if position is not None:
+        keys.add(("group", position % PROFESSOR_COUNT))
         if position in DEMO_PROFESSOR_COURSES:
-            who.append(("professor", "demo"))
-        days: set[int] = set()
+            keys.add(("group", "demo"))
+    return keys
+
+
+def _timetable(courses: list[Course], rooms: list[Room], first_day: date, last_day: date) -> None:
+    """Give each course two lessons a week this semester, with no room, professor or programme
+    clash. Lessons already there (moved or added by someone) are kept and planned around."""
+    rng = random.Random(f"{SEED}:timetable:{first_day}")  # noqa: S311  # nosec B311
+    blocks = [(day, times) for day in WEEKDAYS for times in SLOT_TIMES]
+    positions = {course.pk: index for index, course in enumerate(courses)}
+    existing = list(
+        TimetableSlot.objects.filter(
+            valid_from__lte=last_day, valid_to__gte=first_day
+        ).select_related("course")
+    )
+    placed = [
+        (_who(s.course, s.room_id, positions.get(s.course_id)), s.weekday, s.start, s.end)
+        for s in existing
+    ]
+
+    def taken(keys: set[tuple[str, object]], day: int, start: time, end: time) -> bool:
+        return any(
+            day == other_day and start < other_end and other_start < end and keys & other
+            for other, other_day, other_start, other_end in placed
+        )
+
+    for position, course in enumerate(courses):
+        days = {s.weekday for s in existing if s.course_id == course.pk}
+        missing = SLOTS_PER_COURSE - sum(1 for s in existing if s.course_id == course.pk)
         for day, (start, end) in rng.sample(blocks, len(blocks)):
-            if len(days) == SLOTS_PER_COURSE:
+            if missing <= 0:
                 break
-            if day in days or any((key, day, start) in busy for key in who):
+            free = [
+                room
+                for room in rooms
+                if not taken(_who(course, room.pk, position), day, start, end)
+            ]
+            if day in days or not free:
                 continue
-            free = [r for r in rooms if (("room", r.pk), day, start) not in busy]
-            room = rng.choice(free) if free else None
-            if room is None:
-                continue
+            room = rng.choice(free)
+            slot = TimetableSlot(
+                course=course,
+                room=room,
+                weekday=day,
+                start=start,
+                end=end,
+                valid_from=first_day,
+                valid_to=last_day,
+            )
+            slot.full_clean()
+            slot.save()
+            placed.append((_who(course, room.pk, position), day, start, end))
             days.add(day)
-            busy.update((key, day, start) for key in [*who, ("room", room.pk)])
-            if not TimetableSlot.objects.filter(course=course, weekday=day, start=start).exists():
-                slot = TimetableSlot(
-                    course=course,
-                    room=room,
-                    weekday=day,
-                    start=start,
-                    end=end,
-                    valid_from=first_day,
-                    valid_to=last_day,
-                )
-                slot.full_clean()
-                slot.save()
+            missing -= 1
 
 
 def _enrol_and_grade(students: list[User], demo_student: User | None) -> None:

@@ -2,6 +2,7 @@ import pytest
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError
 from django.db.models import ProtectedError
+from factory.django import DjangoModelFactory
 
 from apps.courses.models import Source
 from tests.factories import (
@@ -60,7 +61,7 @@ def test_only_professors_teach_and_only_students_enrol() -> None:
 
 @pytest.mark.django_db
 @pytest.mark.parametrize("factory", [CourseFactory, MaterialFactory, AnnouncementFactory])
-def test_source_and_external_id_are_unique_together(factory) -> None:  # factory class
+def test_source_and_external_id_are_unique_together(factory: type[DjangoModelFactory]) -> None:
     factory(source=Source.SEED, external_id="x")
     factory(source=Source.LOCAL, external_id="x")
     factory(source=Source.LOCAL, external_id=None)
@@ -71,7 +72,7 @@ def test_source_and_external_id_are_unique_together(factory) -> None:  # factory
 
 @pytest.mark.django_db
 @pytest.mark.parametrize("factory", [CourseFactory, MaterialFactory, AnnouncementFactory])
-def test_external_id_cannot_be_empty_text(factory) -> None:  # factory class
+def test_external_id_cannot_be_empty_text(factory: type[DjangoModelFactory]) -> None:
     with pytest.raises(IntegrityError):
         factory(external_id="")
 

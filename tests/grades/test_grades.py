@@ -59,8 +59,8 @@ def test_record_grade_writes_one_audit_row_per_change_with_old_and_new() -> None
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("score", ["101", "-1", "50.005", "abc", "NaN"])
-def test_record_grade_refuses_a_bad_score_and_writes_nothing(score: str) -> None:
+@pytest.mark.parametrize("score", ["101", "-1", "50.005", "abc", "NaN", 100.001, None])
+def test_record_grade_refuses_a_bad_score_and_writes_nothing(score: object) -> None:
     enrolment = EnrolmentFactory()
     professor = enrolment.course.professor
 

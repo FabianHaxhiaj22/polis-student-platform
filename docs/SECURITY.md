@@ -77,7 +77,7 @@ Expected status of a GET for each user kind. Source of truth: `tests/security/te
 
 ### Audit log
 - Append-only `AuditLog`: actor, action, target, before, after, IP, time. Refused three ways: the model's `save`/`delete`, the queryset's `update`/`delete` (so `bulk_update` too), and a Postgres trigger that rejects `UPDATE`/`DELETE` even from raw SQL. There is no admin site. Users with audit entries can't be deleted (deactivate them instead).
-- Implemented in M1: login, logout, failed login, lockout (once per lockout, not per refused attempt), password reset requested, password reset completed, demo account created/updated (`create_demo_accounts`). M2: MFA turned on, right code, wrong code (with the failure count), MFA lock (once per lock), recovery codes created, recovery code used, MFA reset (who, whom, web or terminal). M3: grade created or changed (component, old and new score), written by `apps/grades/services.record_grade`, the only code path that changes grades; accounts created by `seed_demo`. Failed logins record the matching account (if any), never the typed text.
+- Implemented in M1: login, logout, failed login, lockout (once per lockout, not per refused attempt), password reset requested, password reset completed, demo account created/updated (`create_demo_accounts`). M2: MFA turned on, right code, wrong code (with the failure count), MFA lock (once per lock), recovery codes created, recovery code used, MFA reset (who, whom, web or terminal). M3: material stored by an import, grade created or changed (component, old and new score), written by `apps/grades/services.record_grade`, the only code path that changes grades; accounts created by `seed_demo`. Failed logins record the matching account (if any), never the typed text.
 - Logged: login success/failure, lockouts, MFA enable/disable/reset, password reset, grade create/edit, role change, user create/deactivate, file upload/delete.
 - Never logs passwords, TOTP codes, recovery codes or session ids.
 
@@ -128,6 +128,7 @@ Map each category of the current OWASP Top 10 (check https://owasp.org/Top10/ fo
 
 ## Known limitations
 
+- The `CourseSource` importer stores files without checking type, content or size (today only the seed's own small PDFs reach it). M5 adds the upload checks and must apply them to imports. New database fields still lack translatable names (M7 forms).
 - The TOTP secret is stored readable in the database (django-otp's `TOTPDevice.key`), so anyone who can read the database could copy every user's authenticator. Encrypting it at rest is an M8 hardening item; database access is already limited to the app (see "Data").
 - While a professor or admin hasn't set up MFA yet, their password alone is enough to set it up. A new account's first login should happen soon after it is created; admins can reset MFA if in doubt.
 - Someone who has a professor's or admin's password can lock that user's MFA again and again (the locks grow longer, up to 24 hours), keeping them out. An admin reset lifts a lock early. Before the user has set up MFA, the same person can also keep restarting setup, which replaces the user's half-finished secret. The lock protects against guessing; the remedy is a password reset, which ends the attacker's access. Alerting the user when a lock happens is an M8 item.

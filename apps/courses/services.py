@@ -4,8 +4,9 @@ from django.core.files.base import ContentFile
 from django.db import transaction
 
 from apps.accounts.models import User
+from apps.core.audit import AuditAction, log_event
 
-from .models import Announcement, Course, Material, Programme
+from .models import Announcement, Course, Material, Programme, Source
 from .sources.base import CourseSource
 
 
@@ -15,7 +16,10 @@ def import_from(source: CourseSource) -> None:
 
     Rows are matched on (source, external_id), so running it again never duplicates. A stored
     file, an uploader and an author are set only when the row is created. Every row passes
-    model validation; programmes and users must already exist."""
+    model validation (files are not yet checked for type or size: M5); programmes and users
+    must already exist."""
+    if source.name == Source.LOCAL:
+        raise ValueError("LocalSource is read-only: its rows are already in the database.")
     for data in source.list_courses():
         course = _existing(Course, source.name, data.external_id) or Course(
             source=source.name, external_id=data.external_id
@@ -39,9 +43,16 @@ def import_from(source: CourseSource) -> None:
                     uploaded_by=User.objects.get(email=item.uploaded_by_email),
                     file=ContentFile(item.content, name=item.filename),
                 )
+            created = material.pk is None
             material.course = course
             material.title = item.title
             material.save()
+            if created:
+                log_event(
+                    AuditAction.MATERIAL_UPLOADED,
+                    target=material,
+                    after={"course": course.code, "source": str(source.name)},
+                )
 
         for item in source.list_announcements(data):
             announcement = _existing(Announcement, source.name, item.external_id) or Announcement(

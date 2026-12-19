@@ -78,3 +78,19 @@ def test_local_source_reads_our_tables() -> None:
     assert (found.code, found.professor_email) == (course.code, course.professor.email)
     assert [m.title for m in source.list_materials(found)] == ["M"]
     assert [a.title for a in source.list_announcements(found)] == ["A"]
+
+
+@pytest.mark.django_db
+def test_local_data_cannot_be_imported_back() -> None:
+    CourseFactory()
+
+    with pytest.raises(ValueError, match="read-only"):
+        import_from(LocalSource())
+
+
+def test_floor_plans_keep_only_image_extensions() -> None:
+    from apps.campus.models import Building, floor_plan_path
+
+    assert floor_plan_path(Building(), "plan.PNG").endswith(".png")
+    for name in ("plan.svg", "plan.html", "plan"):
+        assert floor_plan_path(Building(), name).endswith(".bin")

@@ -10,8 +10,10 @@ from django.utils.translation import gettext_lazy as _
 
 def floor_plan_path(instance: "Building", filename: str) -> str:
     """A random name: the uploaded file name never reaches the storage path."""
-    extension = filename.rsplit(".", 1)[-1].lower() if "." in filename else "bin"
-    return f"floor-plans/{uuid4().hex}.{extension[:5]}"
+    extension = filename.rsplit(".", 1)[-1].lower()
+    if "." not in filename or extension not in ("png", "jpg"):
+        extension = "bin"
+    return f"floor-plans/{uuid4().hex}.{extension}"
 
 
 class Building(models.Model):

@@ -35,7 +35,9 @@ def record_grade(
         else:
             before = {"score": f"{grade.score:.2f}"}
             action = AuditAction.GRADE_UPDATED
-        grade.score = Grade._meta.get_field("score").clean(score, grade)
+        grade.score = Grade._meta.get_field("score").clean(
+            str(score), grade
+        )  # str: no float rounding
         if before is not None and before["score"] == f"{grade.score:.2f}":
             return grade
         grade.entered_by = entered_by

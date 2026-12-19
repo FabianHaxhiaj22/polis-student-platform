@@ -175,3 +175,62 @@ def test_refuses_outside_demo_mode() -> None:
 )
 def test_semester_dates(today: date, expected: tuple[int, date, date]) -> None:
     assert demo_seed.semester_of(today) == expected
+
+
+def current_slots(today: date) -> list[TimetableSlot]:
+    return list(TimetableSlot.objects.filter(valid_from__lte=today, valid_to__gte=today))
+
+
+@pytest.mark.django_db
+def test_a_run_in_the_next_semester_gives_a_current_timetable() -> None:
+    demo_seed.build_demo(date(2026, 12, 19))
+    demo_seed.build_demo(date(2027, 2, 20))
+
+    assert len(current_slots(date(2027, 2, 20))) == 24
+    assert TimetableSlot.objects.count() == 48  # last semester's stay as history
+    demo_seed.build_demo(date(2027, 2, 21))
+    assert TimetableSlot.objects.count() == 48
+
+
+@pytest.mark.django_db
+def test_a_moved_lesson_is_not_recreated_and_its_old_time_may_be_taken() -> None:
+    today = date(2026, 12, 19)
+    demo_seed.build_demo(today)
+    moved, other = TimetableSlot.objects.filter(course__code="CS201").order_by("pk")
+    old = (moved.weekday, moved.start, moved.end, moved.room)
+    TimetableSlot.objects.filter(pk=moved.pk).update(weekday=5)
+    taker = TimetableSlot.objects.filter(course__code="BA301").first()
+    TimetableSlot.objects.filter(pk=taker.pk).update(
+        weekday=old[0], start=old[1], end=old[2], room=old[3]
+    )
+
+    demo_seed.build_demo(today)
+
+    assert TimetableSlot.objects.count() == 24
+    assert other.pk in TimetableSlot.objects.values_list("pk", flat=True)
+
+
+@pytest.mark.django_db
+def test_a_removed_lesson_comes_back_without_clashing() -> None:
+    today = date(2026, 12, 19)
+    demo_seed.build_demo(today)
+    removed = TimetableSlot.objects.filter(course__code="CS201").first()
+    taker = TimetableSlot.objects.filter(course__code="BA301").first()
+    TimetableSlot.objects.filter(pk=taker.pk).update(
+        weekday=removed.weekday, start=removed.start, end=removed.end, room=removed.room
+    )
+    removed.delete()
+
+    demo_seed.build_demo(today)
+
+    assert TimetableSlot.objects.filter(course__code="CS201").count() == 2
+    for slot in TimetableSlot.objects.all():
+        slot.full_clean()
+
+
+@pytest.mark.django_db
+def test_seeded_files_are_audited() -> None:
+    seed()
+    seed()
+
+    assert AuditLog.objects.filter(action="courses.material_uploaded").count() == 24

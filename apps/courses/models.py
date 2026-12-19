@@ -12,6 +12,7 @@ from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import models
 from django.utils import timezone
+from django.utils.translation import gettext
 from django.utils.translation import gettext_lazy as _
 
 from apps.accounts.models import Role
@@ -58,7 +59,7 @@ class Programme(models.Model):
         ]
 
     def __str__(self) -> str:
-        return f"{self.name}, year {self.year}"
+        return gettext("%(name)s, year %(year)s") % {"name": self.name, "year": self.year}
 
 
 class Course(Sourced):
