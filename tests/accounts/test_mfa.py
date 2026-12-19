@@ -1,6 +1,7 @@
 """MFA setup, the code step, wrong and reused codes, throttling and the lock."""
 
 import base64
+from collections.abc import Callable
 from datetime import timedelta
 
 import pytest
@@ -13,6 +14,7 @@ from django_otp import DEVICE_ID_SESSION_KEY
 from django_otp.oath import TOTP
 from django_otp.plugins.otp_totp.models import TOTPDevice
 
+from apps.accounts import mfa
 from apps.accounts.models import Role, User
 from apps.core.audit import AuditAction
 from apps.core.models import AuditLog
@@ -261,6 +263,17 @@ def test_django_otp_makes_you_wait_after_a_wrong_code(
 # --- The lock ------------------------------------------------------------------------------
 
 
+@pytest.fixture
+def move_clock(monkeypatch: pytest.MonkeyPatch) -> Callable[..., None]:
+    """Move the clock the MFA lock reads (TOTP codes keep using the real time)."""
+
+    def move(minutes: int) -> None:
+        later = timezone.now() + timedelta(minutes=minutes)
+        monkeypatch.setattr(mfa, "_now", lambda: later)
+
+    return move
+
+
 def fail_until_locked(client: Client, device: TOTPDevice) -> None:
     for _ in range(4):
         assert client.post(VERIFY, {"code": wrong_code(device)}).status_code == 200
@@ -299,12 +312,12 @@ def test_logging_in_again_during_the_lock_does_not_help(
 
 
 @pytest.mark.django_db
-def test_the_lock_ends_after_15_minutes(pending: tuple[Client, User, TOTPDevice]) -> None:
+def test_the_lock_ends_after_15_minutes(
+    pending: tuple[Client, User, TOTPDevice], move_clock: Callable[..., None]
+) -> None:
     client, professor, device = pending
     fail_until_locked(client, device)
-    TOTPDevice.objects.filter(pk=device.pk).update(
-        throttling_failure_timestamp=timezone.now() - timedelta(minutes=16)
-    )
+    move_clock(minutes=16)
 
     client.force_login(professor)
     response = client.post(VERIFY, {"code": current_code(device)})
@@ -317,13 +330,11 @@ def test_the_lock_ends_after_15_minutes(pending: tuple[Client, User, TOTPDevice]
 
 @pytest.mark.django_db
 def test_after_the_lock_one_typo_does_not_lock_again(
-    pending: tuple[Client, User, TOTPDevice],
+    pending: tuple[Client, User, TOTPDevice], move_clock: Callable[..., None]
 ) -> None:
     client, professor, device = pending
     fail_until_locked(client, device)
-    TOTPDevice.objects.filter(pk=device.pk).update(
-        throttling_failure_timestamp=timezone.now() - timedelta(minutes=16)
-    )
+    move_clock(minutes=16)
 
     client.force_login(professor)
     assert client.post(VERIFY, {"code": wrong_code(device)}).status_code == 200  # just wrong
@@ -331,6 +342,42 @@ def test_after_the_lock_one_typo_does_not_lock_again(
 
     assert response.status_code == 302
     assert audit_count(AuditAction.MFA_LOCKED, professor) == 1
+
+
+@pytest.mark.django_db
+def test_each_further_lock_lasts_twice_as_long(
+    pending: tuple[Client, User, TOTPDevice], move_clock: Callable[..., None]
+) -> None:
+    client, professor, device = pending
+    fail_until_locked(client, device)  # lock 1: 15 minutes
+    move_clock(minutes=16)
+    client.force_login(professor)
+    fail_until_locked(client, device)  # lock 2: 30 minutes (its row has the real time)
+
+    move_clock(minutes=20)
+    client.force_login(professor)
+    assert client.post(VERIFY, {"code": current_code(device)}).status_code == 429  # still on
+
+    move_clock(minutes=31)
+    client.force_login(professor)
+    assert client.post(VERIFY, {"code": current_code(device)}).status_code == 302
+    assert audit_count(AuditAction.MFA_LOCKED, professor) == 2
+
+
+@pytest.mark.django_db
+def test_lock_length_is_capped_at_24_hours(
+    pending: tuple[Client, User, TOTPDevice], move_clock: Callable[..., None]
+) -> None:
+    _, professor, device = pending
+    for _ in range(10):  # ten locks recorded within the last day: 15 min x 2^9 would be ~5 days
+        AuditLog.objects.create(
+            action=str(AuditAction.MFA_LOCKED),
+            target_type="accounts.user",
+            target_id=str(professor.pk),
+        )
+    assert mfa.locked_until(device) is not None
+    move_clock(minutes=24 * 60 + 1)
+    assert mfa.locked_until(device) is None
 
 
 @pytest.mark.django_db

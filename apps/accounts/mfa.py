@@ -6,13 +6,16 @@
 - A user is "verified" once a TOTP code was accepted in this session (django-otp stores the
   device id in the session; `request.user.is_verified()` comes from its OTPMiddleware).
 - Wrong codes: django-otp throttles each device (1, 2, 4 ... seconds). After
-  settings.MFA_LOCK_FAILURES wrong codes in a row the session ends and MFA is locked for
-  settings.MFA_LOCK_TIME. The count lives on the device, so logging in again doesn't reset it.
+  settings.MFA_LOCK_FAILURES wrong codes in a row the session ends and MFA is locked. Each
+  lock is an `mfa.locked` row in the insert-only audit log; the lock length doubles with every
+  lock in the last 24 hours (15, 30, 60 minutes ... up to MFA_LOCK_MAX), so guessing slows
+  down fast while one typo after a lock never locks again. The count lives on the device and
+  the locks in the audit log, so logging in again resets neither.
 """
 
 import base64
 import io
-from datetime import datetime
+from datetime import datetime, timedelta
 from enum import StrEnum
 from typing import Any
 
@@ -31,10 +34,12 @@ from django_otp import login as otp_login
 from django_otp.plugins.otp_totp.models import TOTPDevice
 
 from apps.core.audit import AuditAction, log_event
+from apps.core.models import AuditLog
 
 from .models import Role, User
 
 MFA_REQUIRED_ROLES = frozenset({Role.PROFESSOR, Role.ADMIN})
+LOCK_HISTORY = timedelta(hours=24)  # locks counted for the doubling lock length
 DEVICE_NAME = "authenticator"
 SETUP_DEVICE_SESSION_KEY = "mfa_setup_device_id"
 
@@ -138,13 +143,28 @@ def confirm_setup(request: HttpRequest, device: TOTPDevice, code: str) -> bool:
 # --- Verify ------------------------------------------------------------------------------
 
 
+def _now() -> datetime:
+    return timezone.now()  # one place for tests to move the clock
+
+
 def locked_until(device: TOTPDevice) -> datetime | None:
-    """When the MFA lock ends, or None if the device isn't locked."""
-    last_failure = device.throttling_failure_timestamp
-    if device.throttling_failure_count < settings.MFA_LOCK_FAILURES or last_failure is None:
+    """When the user's MFA lock ends, or None if it isn't locked."""
+    now = _now()
+    locks = list(
+        AuditLog.objects.filter(
+            action=str(AuditAction.MFA_LOCKED),
+            target_type=User._meta.label_lower,
+            target_id=str(device.user_id),
+            created_at__gte=now - LOCK_HISTORY,
+        )
+        .order_by("-created_at")
+        .values_list("created_at", flat=True)[:16]
+    )
+    if not locks:
         return None
-    until = last_failure + settings.MFA_LOCK_TIME
-    return until if until > timezone.now() else None
+    length = min(settings.MFA_LOCK_TIME * 2 ** (len(locks) - 1), settings.MFA_LOCK_MAX)
+    until = locks[0] + length
+    return until if until > now else None
 
 
 def verify_code(request: HttpRequest, device: TOTPDevice, code: str) -> VerifyResult:
@@ -162,9 +182,6 @@ def _verify_locked_device(request: HttpRequest, device: TOTPDevice, code: str) -
     if locked_until(device) is not None:
         logout(request)
         return VerifyResult.LOCKED
-    if device.throttling_failure_count >= settings.MFA_LOCK_FAILURES:
-        # A lock that has run out starts a fresh count: one typo must not lock again.
-        device.throttle_reset(commit=True)
     allowed, _ = device.verify_is_allowed()
     if not allowed:
         return VerifyResult.THROTTLED
@@ -181,14 +198,16 @@ def _verify_locked_device(request: HttpRequest, device: TOTPDevice, code: str) -
         after={"failures": failures},
         request=request,
     )
-    if locked_until(device) is not None:
-        log_event(
+    if failures >= settings.MFA_LOCK_FAILURES:
+        log_event(  # this row is the lock (see locked_until)
             AuditAction.MFA_LOCKED,
             actor=user,
             target=user,
             after={"failures": failures},
             request=request,
         )
+        # Fresh count for after the lock, so django-otp's doubling wait stays short.
+        device.throttle_reset(commit=True)
         logout(request)
         return VerifyResult.LOCKED
     return VerifyResult.WRONG

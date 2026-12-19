@@ -119,11 +119,12 @@ AUTH_PASSWORD_VALIDATORS = [
 # MFA (TOTP, django-otp). Required for professors and admins, optional for students
 # (apps/accounts/mfa.py). Wrong codes: django-otp waits 1, 2, 4, 8 ... seconds between tries,
 # and after MFA_LOCK_FAILURES wrong codes in a row we end the session and lock MFA for
-# MFA_LOCK_TIME (the same numbers as the password lockout).
+# MFA_LOCK_TIME, doubling with each further lock in 24 hours up to MFA_LOCK_MAX.
 OTP_TOTP_ISSUER = env("DJANGO_OTP_ISSUER", default="Polis Student Platform")
 OTP_TOTP_THROTTLE_FACTOR = 1
 MFA_LOCK_FAILURES = 5
 MFA_LOCK_TIME = timedelta(minutes=15)
+MFA_LOCK_MAX = timedelta(hours=24)
 
 # Internationalisation: English in code, UI strings through gettext so Albanian can be added.
 LANGUAGE_CODE = "en"
