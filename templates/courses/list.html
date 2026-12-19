@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% load i18n %}
+{% block title %}{% translate "Courses" %} · {% translate "Polis Student Platform" %}{% endblock %}
+{% block content %}
+<h1 class="text-2xl font-semibold tracking-tight">{% translate "Courses" %}</h1>
+{% if courses %}
+<ul class="mt-4 space-y-3">
+  {% for course in courses %}
+  <li class="rounded-xl border border-slate-200 bg-white p-4">
+    <a href="{% url 'courses:detail' course.pk %}" class="font-medium text-sky-800 underline focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-600">{{ course.code }} {{ course.title }}</a>
+    <p class="text-sm text-slate-600">{{ course.programme }} · {{ course.professor.name }}</p>
+  </li>
+  {% endfor %}
+</ul>
+{% else %}
+<p class="mt-4 rounded-xl border border-slate-200 bg-white p-4 text-slate-700">{% translate "You have no courses yet." %}</p>
+{% endif %}
+{% endblock %}

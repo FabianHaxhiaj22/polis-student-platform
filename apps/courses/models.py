@@ -5,10 +5,12 @@ today, Classroom later) updates its own rows instead of duplicating them (see so
 Nothing here cascades: users are deactivated, never deleted, and courses with data stay.
 """
 
-from typing import ClassVar
+from typing import ClassVar, Self
 from uuid import uuid4
 
 from django.conf import settings
+from django.contrib.auth.base_user import AbstractBaseUser
+from django.contrib.auth.models import AnonymousUser
 from django.core.exceptions import ValidationError
 from django.db import models
 from django.utils import timezone
@@ -62,6 +64,26 @@ class Programme(models.Model):
         return gettext("%(name)s, year %(year)s") % {"name": self.name, "year": self.year}
 
 
+class CourseQuerySet(models.QuerySet["Course"]):
+    def visible_to(self, user: AbstractBaseUser | AnonymousUser) -> Self:
+        """The courses this user may see: a student's enrolled ones, a professor's own.
+
+        Anyone else (admins, anonymous) gets nothing: use this for every user-facing read."""
+        if not user.is_authenticated:
+            return self.none()
+        if user.role == Role.STUDENT:
+            return self.filter(enrolments__student=user)
+        if user.role == Role.PROFESSOR:
+            return self.filter(professor=user)
+        return self.none()
+
+
+class MaterialQuerySet(models.QuerySet["Material"]):
+    def visible_to(self, user: AbstractBaseUser | AnonymousUser) -> Self:
+        """The materials of the courses this user may see (see `CourseQuerySet.visible_to`)."""
+        return self.filter(course__in=Course.objects.visible_to(user))
+
+
 class Course(Sourced):
     code = models.CharField(_("code"), max_length=16, unique=True)
     title = models.CharField(_("title"), max_length=200)
@@ -73,6 +95,8 @@ class Course(Sourced):
         related_name="taught_courses",
         limit_choices_to={"role": Role.PROFESSOR},
     )
+
+    objects = CourseQuerySet.as_manager()
 
     class Meta:
         constraints: ClassVar = [
@@ -130,6 +154,8 @@ class Material(Sourced):
         settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+"
     )
     created_at = models.DateTimeField(default=timezone.now)
+
+    objects = MaterialQuerySet.as_manager()
 
     class Meta:
         constraints: ClassVar = source_constraints("material")

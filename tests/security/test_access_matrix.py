@@ -18,10 +18,17 @@ from django.shortcuts import resolve_url
 from django.test import Client
 from django.urls import URLPattern, URLResolver, get_resolver, reverse
 
-from apps.accounts.models import Role
+from apps.accounts.models import Role, User
 from apps.core.permissions import get_access_policy
+from apps.courses.signing import make_file_token
 from tests.conftest import USER_KINDS
-from tests.factories import RoomFactory, StudentFactory
+from tests.factories import (
+    CourseFactory,
+    EnrolmentFactory,
+    MaterialFactory,
+    RoomFactory,
+    StudentFactory,
+)
 from tests.helpers import give_authenticator
 
 ANON, STU, OSTU, PROF, OPROF, ADM = USER_KINDS
@@ -30,7 +37,10 @@ ANON, STU, OSTU, PROF, OPROF, ADM = USER_KINDS
 ROOM_ID = "<room>"
 BUILDING_ID = "<building>"
 FLOOR_NO = "<floor>"
-OBJECT_KWARGS = {ROOM_ID, BUILDING_ID, FLOOR_NO}
+COURSE_ID = "<course>"
+MATERIAL_ID = "<material>"
+FILE_TOKEN = "<token>"  # a download link made for the `student` fixture
+OBJECT_KWARGS = {ROOM_ID, BUILDING_ID, FLOOR_NO, COURSE_ID, MATERIAL_ID, FILE_TOKEN}
 
 RESET_TOKEN_KWARGS = {"uidb64": "MQ", "token": "invalid-token"}
 
@@ -54,6 +64,26 @@ MATRIX: dict[str, tuple[dict[str, str], dict[str, int]]] = {
     "campus:room": (
         {"pk": ROOM_ID},
         {ANON: 302, STU: 200, OSTU: 200, PROF: 200, OPROF: 200, ADM: 200},
+    ),
+    # Courses and materials: the enrolled student and the course's own professor only. Another
+    # course's page is 404 (its existence stays hidden); its material link is 403. Admins: 403.
+    "courses:list": (
+        {},
+        {ANON: 302, STU: 200, OSTU: 200, PROF: 200, OPROF: 200, ADM: 403},
+    ),
+    "courses:detail": (
+        {"pk": COURSE_ID},
+        {ANON: 302, STU: 200, OSTU: 404, PROF: 200, OPROF: 404, ADM: 403},
+    ),
+    # Sends the user on to a short-lived signed download link, or 403.
+    "courses:material": (
+        {"pk": MATERIAL_ID},
+        {ANON: 302, STU: 302, OSTU: 403, PROF: 302, OPROF: 403, ADM: 403},
+    ),
+    # The signed link, made here for the enrolled student: nobody else may use it.
+    "courses:material_file": (
+        {"token": FILE_TOKEN},
+        {ANON: 302, STU: 200, OSTU: 403, PROF: 403, OPROF: 403, ADM: 403},
     ),
     "core:health": ({}, {ANON: 200, STU: 200, OSTU: 200, PROF: 200, OPROF: 200, ADM: 200}),
     "core:home": ({}, {ANON: 302, STU: 302, OSTU: 302, PROF: 302, OPROF: 302, ADM: 302}),
@@ -121,12 +151,22 @@ CASES = [
 
 
 @pytest.fixture
-def object_kwargs(db: None) -> dict[str, int]:
+def object_kwargs(student: User, professor: User) -> dict[str, int | str]:
     room = RoomFactory(floor=1)
-    return {ROOM_ID: room.pk, BUILDING_ID: room.building_id, FLOOR_NO: room.floor}
+    course = CourseFactory(professor=professor)
+    EnrolmentFactory(student=student, course=course)
+    material = MaterialFactory(course=course)
+    return {
+        ROOM_ID: room.pk,
+        BUILDING_ID: room.building_id,
+        FLOOR_NO: room.floor,
+        COURSE_ID: course.pk,
+        MATERIAL_ID: material.pk,
+        FILE_TOKEN: make_file_token(material, student),
+    }
 
 
-def url_for(url_name: str, kwargs: dict[str, str], objects: dict[str, int]) -> str:
+def url_for(url_name: str, kwargs: dict[str, str], objects: dict[str, int | str]) -> str:
     return reverse(url_name, kwargs={k: objects.get(v, v) for k, v in kwargs.items()})
 
 
@@ -149,7 +189,7 @@ def test_access_matrix(
     kwargs: dict[str, str],
     kind: str,
     expected: int,
-    object_kwargs: dict[str, int],
+    object_kwargs: dict[str, int | str],
 ) -> None:
     url = url_for(url_name, kwargs, object_kwargs)
     response = client_for(kind).get(url)
@@ -213,7 +253,7 @@ GATED = [name for name in MATRIX if name not in MFA_OPEN]
 @pytest.mark.parametrize("url_name", GATED)
 @pytest.mark.django_db
 def test_staff_without_mfa_setup_reach_no_page(
-    client: Client, role: Role, url_name: str, object_kwargs: dict[str, int]
+    client: Client, role: Role, url_name: str, object_kwargs: dict[str, int | str]
 ) -> None:
     client.force_login(StudentFactory(role=role))  # password step only, MFA never set up
 
@@ -227,7 +267,7 @@ def test_staff_without_mfa_setup_reach_no_page(
 @pytest.mark.parametrize("url_name", GATED)
 @pytest.mark.django_db
 def test_users_with_mfa_but_no_code_this_session_reach_no_page(
-    client: Client, role: Role, url_name: str, object_kwargs: dict[str, int]
+    client: Client, role: Role, url_name: str, object_kwargs: dict[str, int | str]
 ) -> None:
     user = StudentFactory(role=role)
     give_authenticator(user)  # a student who switched MFA on is held to it too
