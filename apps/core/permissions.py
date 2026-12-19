@@ -6,8 +6,13 @@ Every view carries exactly one access policy:
 - `@login_required_view`: any signed-in user, whatever the role.
 - `@role_required(Role.X, ...)` or `RoleRequiredMixin` with `allowed_roles`: signed-in users
   with one of the listed roles.
+- `@mfa_pending_view`: signed-in users who may still owe their MFA step. Only for the MFA
+  setup and code pages themselves.
 
-Anonymous users are redirected to login (302); signed-in users with the wrong role get 403.
+Anonymous users are redirected to login (302). A signed-in user who must use MFA (professors,
+admins, students who switched it on) and hasn't entered a code in this session is redirected
+to MFA setup or the code page (302) from every view except public and `mfa_pending_view` ones.
+Signed-in users with the wrong role get 403.
 `DenyByDefaultMiddleware` checks every policy again before the view runs (so a decorator or
 mixin that somehow doesn't run can't open a view) and refuses any view without a policy; the
 access-matrix meta-test fails for it too. Never write `if user.role == ...` checks in views.
@@ -23,6 +28,7 @@ from django.core.exceptions import ImproperlyConfigured, PermissionDenied
 from django.http import HttpRequest, HttpResponse
 from django.views import View
 
+from apps.accounts.mfa import mfa_redirect
 from apps.accounts.models import Role
 
 ACCESS_ATTR = "access_policy"
@@ -32,10 +38,12 @@ ACCESS_ATTR = "access_policy"
 class AccessPolicy:
     kind: str  # "public", "authenticated" or "roles"
     roles: frozenset[str] = frozenset()
+    mfa_exempt: bool = False  # only the MFA setup and code pages
 
 
 PUBLIC = AccessPolicy("public")
 AUTHENTICATED = AccessPolicy("authenticated")
+MFA_PENDING = AccessPolicy("authenticated", mfa_exempt=True)
 
 
 def get_access_policy(view: Callable[..., Any]) -> AccessPolicy | None:
@@ -47,12 +55,16 @@ def get_access_policy(view: Callable[..., Any]) -> AccessPolicy | None:
 
 
 def check_access(request: HttpRequest, policy: AccessPolicy) -> HttpResponse | None:
-    """Return a redirect to login for anonymous users, raise 403 for the wrong role,
-    or return None when the request may proceed."""
+    """Return a redirect to login for anonymous users, a redirect to the MFA step for users who
+    still owe one, raise 403 for the wrong role, or return None when the request may proceed."""
     if policy.kind == "public":
         return None
     if not request.user.is_authenticated:
         return redirect_to_login(request.get_full_path())
+    if not policy.mfa_exempt:
+        pending = mfa_redirect(request)
+        if pending is not None:
+            return pending
     if policy.kind == "roles" and request.user.role not in policy.roles:
         raise PermissionDenied
     return None
@@ -80,6 +92,11 @@ def public_view[ViewT: Callable[..., Any]](view: ViewT) -> ViewT:
 def login_required_view[ViewT: Callable[..., Any]](view: ViewT) -> ViewT:
     """Reachable by any signed-in user."""
     return _apply(view, AUTHENTICATED)
+
+
+def mfa_pending_view[ViewT: Callable[..., Any]](view: ViewT) -> ViewT:
+    """Reachable by any signed-in user before their MFA step. Only for MFA setup and verify."""
+    return _apply(view, MFA_PENDING)
 
 
 def role_required[ViewT: Callable[..., Any]](

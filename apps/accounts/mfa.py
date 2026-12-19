@@ -1,0 +1,172 @@
+"""Multi-factor authentication (TOTP) rules and actions. Views stay thin and call these.
+
+- Professors and admins must use MFA; students may switch it on (then it is required for them
+  too). `mfa_redirect` is called by the permission helper for every non-exempt view, so no page
+  can forget the check.
+- A user is "verified" once a TOTP code was accepted in this session (django-otp stores the
+  device id in the session; `request.user.is_verified()` comes from its OTPMiddleware).
+- Wrong codes: django-otp throttles each device (1, 2, 4 ... seconds). After
+  settings.MFA_LOCK_FAILURES wrong codes in a row the session ends and MFA is locked for
+  settings.MFA_LOCK_TIME. The count lives on the device, so logging in again doesn't reset it.
+"""
+
+import base64
+import io
+from datetime import datetime
+from enum import StrEnum
+from typing import Any
+
+import qrcode
+import qrcode.image.svg
+from django.conf import settings
+from django.contrib.auth import logout
+from django.contrib.auth.views import redirect_to_login
+from django.db import transaction
+from django.http import HttpRequest, HttpResponse
+from django.shortcuts import resolve_url
+from django.urls import reverse
+from django.utils import timezone
+from django.utils.http import url_has_allowed_host_and_scheme
+from django_otp import login as otp_login
+from django_otp.plugins.otp_totp.models import TOTPDevice
+
+from apps.core.audit import AuditAction, log_event
+
+from .models import Role, User
+
+MFA_REQUIRED_ROLES = frozenset({Role.PROFESSOR, Role.ADMIN})
+DEVICE_NAME = "authenticator"
+
+
+class VerifyResult(StrEnum):
+    OK = "ok"
+    WRONG = "wrong"
+    THROTTLED = "throttled"  # django-otp's short wait between tries; nothing was checked
+    LOCKED = "locked"
+
+
+def mfa_required(user: User) -> bool:
+    return user.role in MFA_REQUIRED_ROLES or user.mfa_enabled
+
+
+def is_verified(user: Any) -> bool:  # Any: a User or AnonymousUser wrapped by OTPMiddleware
+    check = getattr(user, "is_verified", None)
+    return bool(check is not None and check())
+
+
+def confirmed_device(user: User) -> TOTPDevice | None:
+    return TOTPDevice.objects.filter(user=user, confirmed=True).first()
+
+
+def mfa_redirect(request: HttpRequest) -> HttpResponse | None:
+    """Where a signed-in user who still owes an MFA step must go, or None if they're done."""
+    user = request.user
+    if not mfa_required(user) or is_verified(user):
+        return None
+    step = "accounts:mfa_verify" if confirmed_device(user) else "accounts:mfa_setup"
+    return redirect_to_login(request.get_full_path(), login_url=reverse(step))
+
+
+def safe_next(request: HttpRequest) -> str:
+    """The ?next= target if it stays on this site, else the default landing page."""
+    target = request.POST.get("next") or request.GET.get("next") or ""
+    if url_has_allowed_host_and_scheme(
+        target, allowed_hosts={request.get_host()}, require_https=request.is_secure()
+    ):
+        return target
+    return resolve_url(settings.LOGIN_REDIRECT_URL)
+
+
+# --- Setup -------------------------------------------------------------------------------
+
+
+def pending_device(user: User) -> TOTPDevice:
+    """The not-yet-confirmed device whose secret the setup page shows (kept across reloads)."""
+    device = TOTPDevice.objects.filter(user=user, confirmed=False).first()
+    if device is None:
+        device = TOTPDevice.objects.create(user=user, name=DEVICE_NAME, confirmed=False)
+    return device
+
+
+def secret_for_display(device: TOTPDevice) -> str:
+    """The secret in base32, in groups of four, for typing into an app by hand."""
+    secret = base64.b32encode(device.bin_key).decode().rstrip("=")
+    return " ".join(secret[i : i + 4] for i in range(0, len(secret), 4))
+
+
+def qr_code_data_uri(device: TOTPDevice) -> str:
+    """The otpauth:// link as an SVG QR code, drawn here (no outside service) as a data URI."""
+    image = qrcode.make(device.config_url, image_factory=qrcode.image.svg.SvgPathImage)
+    buffer = io.BytesIO()
+    image.save(buffer)
+    return "data:image/svg+xml;base64," + base64.b64encode(buffer.getvalue()).decode()
+
+
+def confirm_setup(request: HttpRequest, device: TOTPDevice, code: str) -> bool:
+    """Turn MFA on if `code` matches the pending device; the session counts as verified."""
+    if device.confirmed or device.user_id != request.user.pk or not device.verify_token(code):
+        return False
+    user = request.user
+    with transaction.atomic():
+        TOTPDevice.objects.filter(user=user).exclude(pk=device.pk).delete()
+        device.confirmed = True
+        device.save(update_fields=["confirmed"])
+        user.mfa_enabled = True
+        user.save(update_fields=["mfa_enabled"])
+        _mark_verified(request, device)
+        log_event(AuditAction.MFA_ENABLED, actor=user, target=user, request=request)
+    return True
+
+
+# --- Verify ------------------------------------------------------------------------------
+
+
+def locked_until(device: TOTPDevice) -> datetime | None:
+    """When the MFA lock ends, or None if the device isn't locked."""
+    last_failure = device.throttling_failure_timestamp
+    if device.throttling_failure_count < settings.MFA_LOCK_FAILURES or last_failure is None:
+        return None
+    until = last_failure + settings.MFA_LOCK_TIME
+    return until if until > timezone.now() else None
+
+
+def verify_code(request: HttpRequest, device: TOTPDevice, code: str) -> VerifyResult:
+    """Check a TOTP code for the signed-in user. On the failure that reaches the limit, the
+    lock is audited and the session ends (the caller shows the locked page)."""
+    user = request.user
+    if locked_until(device) is not None:
+        logout(request)
+        return VerifyResult.LOCKED
+    allowed, _ = device.verify_is_allowed()
+    if not allowed:
+        return VerifyResult.THROTTLED
+    if device.verify_token(code):  # also refuses a code that was already used (last_t)
+        _mark_verified(request, device)
+        log_event(AuditAction.MFA_VERIFIED, actor=user, target=user, request=request)
+        return VerifyResult.OK
+    device.refresh_from_db(fields=["throttling_failure_count", "throttling_failure_timestamp"])
+    failures = device.throttling_failure_count
+    log_event(
+        AuditAction.MFA_FAILED,
+        actor=user,
+        target=user,
+        after={"failures": failures},
+        request=request,
+    )
+    if locked_until(device) is not None:
+        log_event(
+            AuditAction.MFA_LOCKED,
+            actor=user,
+            target=user,
+            after={"failures": failures},
+            request=request,
+        )
+        logout(request)
+        return VerifyResult.LOCKED
+    return VerifyResult.WRONG
+
+
+def _mark_verified(request: HttpRequest, device: TOTPDevice) -> None:
+    otp_login(request, device)
+    # New session key at the new privilege level, as at password login.
+    request.session.cycle_key()

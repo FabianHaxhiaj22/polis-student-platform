@@ -1,0 +1,307 @@
+"""MFA setup, the code step, wrong and reused codes, throttling and the lock."""
+
+from datetime import timedelta
+
+import pytest
+from django.test import Client, override_settings
+from django.urls import reverse
+from django.utils import timezone
+from django_otp import DEVICE_ID_SESSION_KEY
+from django_otp.oath import TOTP
+from django_otp.plugins.otp_totp.models import TOTPDevice
+
+from apps.accounts.models import Role, User
+from apps.core.audit import AuditAction
+from apps.core.models import AuditLog
+from tests.factories import ProfessorFactory, StudentFactory
+from tests.helpers import current_code, give_authenticator
+
+SETUP = reverse("accounts:mfa_setup")
+VERIFY = reverse("accounts:mfa_verify")
+PROFESSOR_HOME = reverse("core:professor_dashboard")
+
+
+def audit_count(action: AuditAction, user: User) -> int:
+    return AuditLog.objects.filter(action=action, target_id=str(user.pk)).count()
+
+
+def wrong_code(device: TOTPDevice) -> str:
+    return "000000" if current_code(device) != "000000" else "111111"
+
+
+# --- Setup ---------------------------------------------------------------------------------
+
+
+@pytest.mark.django_db
+def test_setup_shows_a_qr_code_and_the_secret(client: Client) -> None:
+    professor = ProfessorFactory()
+    client.force_login(professor)
+
+    response = client.get(SETUP)
+
+    assert response.status_code == 200
+    assert 'src="data:image/svg+xml;base64,' in response.content.decode()
+    assert response.context["secret"].replace(" ", "")
+    assert response["Cache-Control"].startswith("max-age=0")  # never_cache: secret not cached
+
+
+@pytest.mark.django_db
+def test_setup_keeps_the_same_secret_across_reloads(client: Client) -> None:
+    client.force_login(ProfessorFactory())
+    assert client.get(SETUP).context["secret"] == client.get(SETUP).context["secret"]
+
+
+@pytest.mark.django_db
+def test_wrong_setup_code_does_not_turn_mfa_on(client: Client) -> None:
+    professor = ProfessorFactory()
+    client.force_login(professor)
+    client.get(SETUP)
+    device = TOTPDevice.objects.get(user=professor)
+
+    response = client.post(SETUP, {"code": wrong_code(device)})
+
+    assert response.status_code == 200
+    device.refresh_from_db()
+    professor.refresh_from_db()
+    assert not device.confirmed
+    assert not professor.mfa_enabled
+    assert client.get(PROFESSOR_HOME).status_code == 302
+
+
+@pytest.mark.django_db
+def test_right_setup_code_turns_mfa_on_and_verifies_the_session(client: Client) -> None:
+    professor = ProfessorFactory()
+    client.force_login(professor)
+    client.get(SETUP)
+    device = TOTPDevice.objects.get(user=professor)
+    key_before = client.session.session_key
+
+    response = client.post(f"{SETUP}?next={PROFESSOR_HOME}", {"code": current_code(device)})
+
+    assert response.status_code == 302
+    assert response["Location"] == PROFESSOR_HOME
+    device.refresh_from_db()
+    professor.refresh_from_db()
+    assert device.confirmed and professor.mfa_enabled
+    assert client.session.session_key != key_before
+    assert client.get(PROFESSOR_HOME).status_code == 200
+    assert audit_count(AuditAction.MFA_ENABLED, professor) == 1
+
+
+@pytest.mark.django_db
+def test_password_alone_cannot_replace_an_existing_authenticator(client: Client) -> None:
+    """Someone with only the password must not get a fresh secret from the setup page."""
+    professor = ProfessorFactory()
+    device = give_authenticator(professor)
+    client.force_login(professor)
+
+    response = client.get(SETUP)
+    assert response.status_code == 302
+    assert response["Location"].startswith(VERIFY)
+
+    response = client.post(SETUP, {"code": "123456"})
+    assert response.status_code == 302
+    assert list(TOTPDevice.objects.filter(user=professor)) == [device]
+
+
+@pytest.mark.django_db
+def test_student_may_turn_mfa_on_and_is_then_held_to_it(client: Client) -> None:
+    student = StudentFactory()
+    client.force_login(student)
+    assert client.get(reverse("core:student_dashboard")).status_code == 200  # optional
+
+    client.get(SETUP)
+    device = TOTPDevice.objects.get(user=student)
+    client.post(SETUP, {"code": current_code(device)})
+    client.logout()
+
+    client.force_login(student)
+    response = client.get(reverse("core:student_dashboard"))
+    assert response.status_code == 302
+    assert response["Location"].startswith(VERIFY)
+
+
+# --- The code step -------------------------------------------------------------------------
+
+
+@pytest.fixture
+def pending(client: Client) -> tuple[Client, User, TOTPDevice]:
+    """A professor past the password step, with MFA set up, who hasn't entered a code yet."""
+    professor = ProfessorFactory()
+    device = give_authenticator(professor)
+    client.force_login(professor)
+    return client, professor, device
+
+
+@pytest.mark.django_db
+def test_right_code_verifies_rotates_the_session_and_is_audited(
+    pending: tuple[Client, User, TOTPDevice],
+) -> None:
+    client, professor, device = pending
+    key_before = client.session.session_key
+
+    response = client.post(f"{VERIFY}?next={PROFESSOR_HOME}", {"code": current_code(device)})
+
+    assert response["Location"] == PROFESSOR_HOME
+    assert client.session[DEVICE_ID_SESSION_KEY] == device.persistent_id
+    assert client.session.session_key != key_before
+    assert client.get(PROFESSOR_HOME).status_code == 200
+    assert audit_count(AuditAction.MFA_VERIFIED, professor) == 1
+
+
+@pytest.mark.django_db
+def test_next_pointing_off_site_is_ignored(pending: tuple[Client, User, TOTPDevice]) -> None:
+    client, _, device = pending
+    response = client.post(f"{VERIFY}?next=https://evil.example/", {"code": current_code(device)})
+    assert response["Location"] == reverse("core:home")
+
+
+@pytest.mark.django_db
+def test_wrong_code_fails_and_is_audited(pending: tuple[Client, User, TOTPDevice]) -> None:
+    client, professor, device = pending
+
+    response = client.post(VERIFY, {"code": wrong_code(device)})
+
+    assert response.status_code == 200
+    assert DEVICE_ID_SESSION_KEY not in client.session
+    assert client.get(PROFESSOR_HOME).status_code == 302
+    entry = AuditLog.objects.get(action=AuditAction.MFA_FAILED, target_id=str(professor.pk))
+    assert entry.after == {"failures": 1}
+    assert "000000" not in str(entry.after) and "111111" not in str(entry.after)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("code", ["", "abcdef", "12345678901234567"])
+def test_malformed_codes_fail(pending: tuple[Client, User, TOTPDevice], code: str) -> None:
+    client, _, _ = pending
+    response = client.post(VERIFY, {"code": code})
+    assert response.status_code == 200
+    assert client.get(PROFESSOR_HOME).status_code == 302
+
+
+@pytest.mark.django_db
+def test_a_used_code_cannot_be_used_again(pending: tuple[Client, User, TOTPDevice]) -> None:
+    client, professor, device = pending
+    code = current_code(device)
+    client.post(VERIFY, {"code": code})
+    client.logout()
+
+    client.force_login(professor)
+    response = client.post(VERIFY, {"code": code})
+
+    assert response.status_code == 200
+    assert client.get(PROFESSOR_HOME).status_code == 302
+
+
+@pytest.mark.django_db
+def test_an_old_code_fails(pending: tuple[Client, User, TOTPDevice]) -> None:
+    client, _, device = pending
+    old = TOTP(device.bin_key, device.step, device.t0, device.digits)
+    old.time = timezone.now().timestamp() - 10 * 60  # 10 minutes ago
+
+    response = client.post(VERIFY, {"code": f"{old.token():06d}"})
+
+    assert response.status_code == 200
+    assert client.get(PROFESSOR_HOME).status_code == 302
+
+
+@pytest.mark.django_db
+@override_settings(OTP_TOTP_THROTTLE_FACTOR=1)
+def test_django_otp_makes_you_wait_after_a_wrong_code(
+    pending: tuple[Client, User, TOTPDevice],
+) -> None:
+    client, _, device = pending
+    client.post(VERIFY, {"code": wrong_code(device)})
+
+    response = client.post(VERIFY, {"code": current_code(device)})  # right, but too soon
+
+    assert "Wait a few seconds" in response.content.decode()
+    assert client.get(PROFESSOR_HOME).status_code == 302
+
+
+# --- The lock ------------------------------------------------------------------------------
+
+
+def fail_until_locked(client: Client, device: TOTPDevice) -> None:
+    for _ in range(4):
+        assert client.post(VERIFY, {"code": wrong_code(device)}).status_code == 200
+    response = client.post(VERIFY, {"code": wrong_code(device)})
+    assert response.status_code == 429
+
+
+@pytest.mark.django_db
+def test_five_wrong_codes_end_the_session_and_lock_mfa(
+    pending: tuple[Client, User, TOTPDevice],
+) -> None:
+    client, professor, device = pending
+
+    fail_until_locked(client, device)
+
+    assert "_auth_user_id" not in client.session  # logged out
+    assert audit_count(AuditAction.MFA_FAILED, professor) == 5
+    assert audit_count(AuditAction.MFA_LOCKED, professor) == 1
+
+
+@pytest.mark.django_db
+def test_logging_in_again_during_the_lock_does_not_help(
+    pending: tuple[Client, User, TOTPDevice],
+) -> None:
+    client, professor, device = pending
+    fail_until_locked(client, device)
+
+    client.force_login(professor)
+    assert client.get(VERIFY).status_code == 429
+    client.force_login(professor)
+    response = client.post(VERIFY, {"code": current_code(device)})  # even the right code
+
+    assert response.status_code == 429
+    assert "_auth_user_id" not in client.session
+    assert audit_count(AuditAction.MFA_LOCKED, professor) == 1  # one row per lock
+
+
+@pytest.mark.django_db
+def test_the_lock_ends_after_15_minutes(pending: tuple[Client, User, TOTPDevice]) -> None:
+    client, professor, device = pending
+    fail_until_locked(client, device)
+    TOTPDevice.objects.filter(pk=device.pk).update(
+        throttling_failure_timestamp=timezone.now() - timedelta(minutes=16)
+    )
+
+    client.force_login(professor)
+    response = client.post(VERIFY, {"code": current_code(device)})
+
+    assert response.status_code == 302
+    assert client.get(PROFESSOR_HOME).status_code == 200
+    device.refresh_from_db()
+    assert device.throttling_failure_count == 0
+
+
+@pytest.mark.django_db
+def test_a_right_code_resets_the_count(pending: tuple[Client, User, TOTPDevice]) -> None:
+    client, professor, device = pending
+    for _ in range(4):
+        client.post(VERIFY, {"code": wrong_code(device)})
+    client.post(VERIFY, {"code": current_code(device)})
+    client.logout()
+
+    client.force_login(professor)
+    assert client.post(VERIFY, {"code": wrong_code(device)}).status_code == 200  # not locked
+
+
+# --- Who must use MFA ----------------------------------------------------------------------
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("role", [Role.PROFESSOR, Role.ADMIN])
+def test_staff_without_mfa_are_sent_to_setup_from_verify(client: Client, role: Role) -> None:
+    client.force_login(StudentFactory(role=role))
+    response = client.get(VERIFY)
+    assert response["Location"].startswith(SETUP)
+
+
+@pytest.mark.django_db
+def test_overview_offers_setup_to_a_student_without_mfa(client: Client) -> None:
+    client.force_login(StudentFactory())
+    response = client.get(reverse("accounts:mfa"))
+    assert response.status_code == 200
+    assert SETUP in response.content.decode()

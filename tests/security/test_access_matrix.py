@@ -5,6 +5,9 @@ fails `test_every_url_has_a_complete_matrix_row`. Keep docs/SECURITY.md's table 
 
 Legend: 200 page shown, 302 redirect, 403 forbidden, 405 method not allowed (POST-only).
 Anonymous 302s must go to the login page (checked below).
+
+Professors and admins are signed in with MFA verified here (see conftest). What they get
+*before* their MFA step is tested below: every URL outside MFA_OPEN redirects them to MFA.
 """
 
 from collections.abc import Callable, Iterator
@@ -15,8 +18,11 @@ from django.shortcuts import resolve_url
 from django.test import Client
 from django.urls import URLPattern, URLResolver, get_resolver, reverse
 
+from apps.accounts.models import Role
 from apps.core.permissions import get_access_policy
 from tests.conftest import USER_KINDS
+from tests.factories import StudentFactory
+from tests.helpers import give_authenticator
 
 ANON, STU, OSTU, PROF, OPROF, ADM = USER_KINDS
 
@@ -42,6 +48,18 @@ MATRIX: dict[str, tuple[dict[str, str], dict[str, int]]] = {
     "accounts:login": ({}, {ANON: 200, STU: 302, OSTU: 302, PROF: 302, OPROF: 302, ADM: 302}),
     # POST only, for everyone (an expired session can still press "Log out").
     "accounts:logout": ({}, {ANON: 405, STU: 405, OSTU: 405, PROF: 405, OPROF: 405, ADM: 405}),
+    # Any signed-in user: shows whether MFA is on (students may set it up from here).
+    "accounts:mfa": ({}, {ANON: 302, STU: 200, OSTU: 200, PROF: 200, OPROF: 200, ADM: 200}),
+    # Users with MFA already set up are sent on (to the overview); others see the QR code.
+    "accounts:mfa_setup": (
+        {},
+        {ANON: 302, STU: 200, OSTU: 200, PROF: 302, OPROF: 302, ADM: 302},
+    ),
+    # Already verified, or no MFA to verify: sent on to their landing page.
+    "accounts:mfa_verify": (
+        {},
+        {ANON: 302, STU: 302, OSTU: 302, PROF: 302, OPROF: 302, ADM: 302},
+    ),
     "accounts:password_reset": (
         {},
         {ANON: 200, STU: 200, OSTU: 200, PROF: 200, OPROF: 200, ADM: 200},
@@ -127,3 +145,56 @@ def test_anonymous_users_reach_only_login_reset_and_health() -> None:
     }
     reachable = {name for name, (_, row) in MATRIX.items() if row[ANON] == 200}
     assert reachable == allowed
+
+
+# Pages a signed-in user who still owes the MFA step may reach: public pages with no user data,
+# logout, and the MFA steps themselves. Login answers 302 (to the landing page, which is gated).
+MFA_OPEN = {
+    "core:health",
+    "accounts:login",
+    "accounts:logout",
+    "accounts:password_reset",
+    "accounts:password_reset_done",
+    "accounts:password_reset_confirm",
+    "accounts:password_reset_complete",
+    "accounts:mfa_setup",
+    "accounts:mfa_verify",
+}
+GATED = [name for name in MATRIX if name not in MFA_OPEN]
+
+
+@pytest.mark.parametrize("role", [Role.PROFESSOR, Role.ADMIN])
+@pytest.mark.parametrize("url_name", GATED)
+@pytest.mark.django_db
+def test_staff_without_mfa_setup_reach_no_page(client: Client, role: Role, url_name: str) -> None:
+    client.force_login(StudentFactory(role=role))  # password step only, MFA never set up
+
+    response = client.get(reverse(url_name, kwargs=MATRIX[url_name][0]))
+
+    assert response.status_code == 302, url_name
+    assert response["Location"].startswith(reverse("accounts:mfa_setup"))
+
+
+@pytest.mark.parametrize("role", [Role.PROFESSOR, Role.ADMIN, Role.STUDENT])
+@pytest.mark.parametrize("url_name", GATED)
+@pytest.mark.django_db
+def test_users_with_mfa_but_no_code_this_session_reach_no_page(
+    client: Client, role: Role, url_name: str
+) -> None:
+    user = StudentFactory(role=role)
+    give_authenticator(user)  # a student who switched MFA on is held to it too
+    client.force_login(user)
+
+    response = client.get(reverse(url_name, kwargs=MATRIX[url_name][0]))
+
+    assert response.status_code == 302, url_name
+    assert response["Location"].startswith(reverse("accounts:mfa_verify"))
+
+
+def test_only_the_mfa_steps_are_exempt_from_the_mfa_check() -> None:
+    exempt = {
+        name
+        for name, pattern in _named_patterns(get_resolver().url_patterns)
+        if getattr(get_access_policy(pattern.callback), "mfa_exempt", False)
+    }
+    assert exempt == {"accounts:mfa_setup", "accounts:mfa_verify"}

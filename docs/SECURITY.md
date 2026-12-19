@@ -31,9 +31,12 @@ Email the maintainers privately (addresses in the README) or open a GitHub priva
 - Password reset links are single-use and expire (Django's token generator, `PASSWORD_RESET_TIMEOUT` = 1 hour). The reset form gives the same response for unknown emails.
 
 ### MFA
-- TOTP via django-otp; works offline. Never SMS.
-- Optional for students, required for professors and admins: middleware sends them to MFA setup/verify before any other page.
-- 10 one-time recovery codes, stored hashed, shown once. Admin MFA reset is audit logged.
+- TOTP via django-otp; works offline. Never SMS. The QR code is drawn on our server (`qrcode`, SVG); the secret never leaves it except to the user's own browser. Setup and code pages are `never_cache`.
+- Optional for students, required for professors and admins (and for students who switched it on). Enforced in the permission helper (`check_access`), so every view gets it: a signed-in user who hasn't entered a code this session is redirected to MFA setup (no authenticator yet) or the code page from every page except public ones, logout, and the two MFA steps (`mfa_pending_view`). A meta-test walks every URL as a professor and admin without MFA, and as users with MFA but no code this session; another checks that only the two MFA steps are exempt.
+- Setup turns MFA on only after a code from the new secret is entered. Once MFA is on, the setup page never shows a new secret to a session that hasn't entered a code, so a stolen password can't replace the user's authenticator.
+- Session key rotated again after a right code (as at password login). A code can be used only once (django-otp's `last_t`), and only within ±30 seconds.
+- Wrong codes: django-otp waits 1, 2, 4, 8 ... seconds between tries per authenticator. After 5 wrong codes in a row the session ends and MFA is locked for 15 minutes; the count lives on the authenticator, so logging in again doesn't reset it, and a right code is refused during the lock. Each lock is audited once.
+- 10 one-time recovery codes, stored hashed, shown once (M2, next PR). Admin MFA reset is audit logged (M2, next PR).
 
 ### Sessions and cookies
 - Server-side Django sessions. `SESSION_COOKIE_SECURE`, `SESSION_COOKIE_HTTPONLY`, `SESSION_COOKIE_SAMESITE="Lax"`, `CSRF_COOKIE_SECURE`.
@@ -49,7 +52,7 @@ Email the maintainers privately (addresses in the README) or open a GitHub priva
 
 ### Access matrix
 
-Expected status of a GET for each user kind. Source of truth: `tests/security/test_access_matrix.py`; keep this table in step with it. 302 for anonymous users always means "redirect to login". "Other student" and "other professor" matter once objects have owners (M3 onwards).
+Expected status of a GET for each user kind. Source of truth: `tests/security/test_access_matrix.py`; keep this table in step with it. 302 for anonymous users always means "redirect to login". Professors and admins are shown after their MFA code; before it, every row except health, login, logout, password reset and the two MFA steps is a 302 to MFA. "Other student" and "other professor" matter once objects have owners (M3 onwards).
 
 | URL | Anonymous | Student | Other student | Professor | Other professor | Admin |
 |---|---|---|---|---|---|---|
@@ -60,6 +63,9 @@ Expected status of a GET for each user kind. Source of truth: `tests/security/te
 | `/staff/` | 302 | 403 | 403 | 403 | 403 | 200 |
 | `/accounts/login/` | 200 | 302 | 302 | 302 | 302 | 302 |
 | `/accounts/logout/` (POST only) | 405 | 405 | 405 | 405 | 405 | 405 |
+| `/accounts/mfa/` | 302 | 200 | 200 | 200 | 200 | 200 |
+| `/accounts/mfa/setup/` (302 once MFA is on) | 302 | 200 | 200 | 302 | 302 | 302 |
+| `/accounts/mfa/verify/` (302 when already verified or no MFA) | 302 | 302 | 302 | 302 | 302 | 302 |
 | `/accounts/password-reset/` | 200 | 200 | 200 | 200 | 200 | 200 |
 | `/accounts/password-reset/sent/` | 200 | 200 | 200 | 200 | 200 | 200 |
 | `/accounts/password-reset/<uid>/<token>/` | 200 | 200 | 200 | 200 | 200 | 200 |
@@ -67,7 +73,7 @@ Expected status of a GET for each user kind. Source of truth: `tests/security/te
 
 ### Audit log
 - Append-only `AuditLog`: actor, action, target, before, after, IP, time. Refused three ways: the model's `save`/`delete`, the queryset's `update`/`delete` (so `bulk_update` too), and a Postgres trigger that rejects `UPDATE`/`DELETE` even from raw SQL. There is no admin site. Users with audit entries can't be deleted (deactivate them instead).
-- Implemented in M1: login, logout, failed login, lockout (once per lockout, not per refused attempt), password reset requested, password reset completed, demo account created/updated (`create_demo_accounts`). Failed logins record the matching account (if any), never the typed text.
+- Implemented in M1: login, logout, failed login, lockout (once per lockout, not per refused attempt), password reset requested, password reset completed, demo account created/updated (`create_demo_accounts`). M2: MFA turned on, right code, wrong code (with the failure count), MFA lock (once per lock). Failed logins record the matching account (if any), never the typed text.
 - Logged: login success/failure, lockouts, MFA enable/disable/reset, password reset, grade create/edit, role change, user create/deactivate, file upload/delete.
 - Never logs passwords, TOTP codes, recovery codes or session ids.
 
@@ -118,6 +124,9 @@ Map each category of the current OWASP Top 10 (check https://owasp.org/Top10/ fo
 
 ## Known limitations
 
+- The TOTP secret is stored readable in the database (django-otp's `TOTPDevice.key`), so anyone who can read the database could copy every user's authenticator. Encrypting it at rest is an M8 hardening item; database access is already limited to the app (see "Data").
+- While a professor or admin hasn't set up MFA yet, their password alone is enough to set it up. A new account's first login should happen soon after it is created; admins can reset MFA if in doubt (M2, next PR).
+- The QR code is an `<img>` with a `data:` URI. A Content-Security-Policy added later (M8) must allow `img-src 'self' data:`.
 - Free demo hosting is outside Albania and is used only with synthetic data.
 - No penetration test by an independent party yet.
 - Single-professor courses in v1; co-teaching permissions are not designed yet.

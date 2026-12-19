@@ -21,3 +21,18 @@ class EmailAuthenticationForm(AuthenticationForm):
 
     def clean_username(self) -> str:
         return normalize_email_address(self.cleaned_data["username"])
+
+
+class MFACodeForm(forms.Form):
+    """A 6-digit code from the authenticator app."""
+
+    code = forms.CharField(
+        label=_("6-digit code from your authenticator app"),
+        max_length=16,
+        widget=forms.TextInput(
+            attrs={"autocomplete": "one-time-code", "inputmode": "numeric", "autofocus": True}
+        ),
+    )
+
+    def clean_code(self) -> str:
+        return "".join(self.cleaned_data["code"].split())

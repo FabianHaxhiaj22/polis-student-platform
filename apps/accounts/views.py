@@ -4,13 +4,20 @@ Policies are applied in urls.py. Login/logout/failure/lockout audit entries come
 signal receivers in signals.py; password-reset entries are written here.
 """
 
+from django.contrib import messages
+from django.contrib.auth import logout
 from django.contrib.auth import views as auth_views
-from django.http import HttpResponse
-from django.urls import reverse_lazy
+from django.http import HttpRequest, HttpResponse
+from django.shortcuts import redirect, render
+from django.urls import reverse, reverse_lazy
+from django.utils.translation import gettext as _
+from django.views.decorators.cache import never_cache
+from django.views.decorators.http import require_http_methods, require_safe
 
 from apps.core.audit import AuditAction, log_event
 
-from .forms import EmailAuthenticationForm
+from . import mfa
+from .forms import EmailAuthenticationForm, MFACodeForm
 from .models import User, normalize_email_address
 
 
@@ -63,3 +70,86 @@ class PasswordResetConfirmView(auth_views.PasswordResetConfirmView):
 
 class PasswordResetCompleteView(auth_views.PasswordResetCompleteView):
     template_name = "accounts/password_reset_complete.html"
+
+
+# --- MFA -----------------------------------------------------------------------------------
+# Rules and side effects live in mfa.py. Policies (urls.py): setup and verify are
+# mfa_pending_view (reachable before the MFA step), the overview is login_required_view.
+
+
+def _redirect_keeping_query(url_name: str, request: HttpRequest) -> HttpResponse:
+    """Redirect to another MFA step, keeping ?next=."""
+    query = request.GET.urlencode()
+    return redirect(reverse(url_name) + (f"?{query}" if query else ""))
+
+
+@require_http_methods(["GET", "POST"])
+@never_cache
+def mfa_setup(request: HttpRequest) -> HttpResponse:
+    user = request.user
+    if mfa.confirmed_device(user) is not None:
+        # Already set up: never offer a new secret to a session that hasn't entered a code,
+        # or a stolen password would be enough to replace the user's authenticator.
+        if mfa.is_verified(user):
+            return redirect("accounts:mfa")
+        return _redirect_keeping_query("accounts:mfa_verify", request)
+    device = mfa.pending_device(user)
+    form = MFACodeForm(request.POST or None)
+    if request.method == "POST" and form.is_valid():
+        if mfa.confirm_setup(request, device, form.cleaned_data["code"]):
+            messages.success(request, _("Two-step login is on."))
+            return redirect(mfa.safe_next(request))
+        form.add_error(
+            "code", _("That code didn't match. Check the time on your phone and try again.")
+        )
+    return render(
+        request,
+        "accounts/mfa_setup.html",
+        {
+            "form": form,
+            "qr_code": mfa.qr_code_data_uri(device),
+            "secret": mfa.secret_for_display(device),
+            "next": request.GET.get("next", ""),
+            "required": mfa.mfa_required(user),
+        },
+    )
+
+
+@require_http_methods(["GET", "POST"])
+@never_cache
+def mfa_verify(request: HttpRequest) -> HttpResponse:
+    user = request.user
+    if mfa.is_verified(user):
+        return redirect(mfa.safe_next(request))
+    device = mfa.confirmed_device(user)
+    if device is None:
+        if mfa.mfa_required(user):
+            return _redirect_keeping_query("accounts:mfa_setup", request)
+        return redirect(mfa.safe_next(request))
+    if mfa.locked_until(device) is not None:
+        logout(request)
+        return render(request, "accounts/mfa_locked.html", status=429)
+    form = MFACodeForm(request.POST or None)
+    if request.method == "POST" and form.is_valid():
+        result = mfa.verify_code(request, device, form.cleaned_data["code"])
+        if result is mfa.VerifyResult.OK:
+            return redirect(mfa.safe_next(request))
+        if result is mfa.VerifyResult.LOCKED:
+            return render(request, "accounts/mfa_locked.html", status=429)
+        if result is mfa.VerifyResult.THROTTLED:
+            form.add_error("code", _("Too many tries. Wait a few seconds, then try again."))
+        else:
+            form.add_error("code", _("That code didn't match. Try the newest code in your app."))
+    return render(
+        request, "accounts/mfa_verify.html", {"form": form, "next": request.GET.get("next", "")}
+    )
+
+
+@require_safe
+def mfa_overview(request: HttpRequest) -> HttpResponse:
+    user = request.user
+    return render(
+        request,
+        "accounts/mfa_overview.html",
+        {"enabled": mfa.confirmed_device(user) is not None, "required": mfa.mfa_required(user)},
+    )
