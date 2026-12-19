@@ -13,5 +13,19 @@
       "Read(./secrets/**)",
       "Read(./demo_passwords*)"
     ]
+  },
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/ruff_after_edit.py\"",
+            "timeout": 120
+          }
+        ]
+      }
+    ]
   }
 }

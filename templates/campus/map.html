@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% load i18n %}
+{% block title %}{% translate "Campus map" %} · {% translate "Polis Student Platform" %}{% endblock %}
+{% block content %}
+<h1 class="text-2xl font-semibold tracking-tight">{% translate "Campus map" %}</h1>
+{% if building %}
+{% if buildings|length > 1 %}
+<nav class="mt-3 flex flex-wrap gap-2" aria-label="{% translate 'Buildings' %}">
+  {% for b in buildings %}
+  <a href="{% url 'campus:floor' b.pk b.first_floor %}" class="rounded-lg border border-slate-300 px-3 py-1 text-sm font-medium hover:bg-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-600">{{ b.name }}</a>
+  {% endfor %}
+</nav>
+{% endif %}
+<div id="floor-panel" class="mt-4">{% include "campus/partials/floor_panel.html" %}</div>
+{% else %}
+<p class="mt-4 text-slate-600">{% translate "No rooms have been added yet." %}</p>
+{% endif %}
+{% endblock %}

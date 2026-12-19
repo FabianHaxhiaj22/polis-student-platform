@@ -15,10 +15,15 @@
   </div>
   {% endif %}
   <header class="border-b border-slate-200 bg-white">
-    <nav class="mx-auto flex max-w-3xl flex-wrap items-center justify-between gap-3 px-4 py-3" aria-label="{% translate 'Main' %}">
+    <nav class="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-3 px-4 py-3" aria-label="{% translate 'Main' %}">
       <a href="{% url 'core:home' %}" class="font-semibold tracking-tight focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-600">{% translate "Polis Student Platform" %}</a>
       {% if user.is_authenticated %}
-      <div class="flex items-center gap-3 text-sm">
+      <div class="flex flex-wrap items-center gap-3 text-sm">
+        {% if user.role == "student" or user.role == "professor" %}
+        <a href="{% url 'timetable:today' %}" class="text-sky-800 underline focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-600">{% translate "Today" %}</a>
+        <a href="{% url 'timetable:week' %}" class="text-sky-800 underline focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-600">{% translate "Timetable" %}</a>
+        {% endif %}
+        <a href="{% url 'campus:map' %}" class="text-sky-800 underline focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-600">{% translate "Map" %}</a>
         <span><span class="font-medium">{{ user.name }}</span> · <span class="text-slate-600">{{ user.get_role_display }}</span></span>
         <a href="{% url 'accounts:mfa' %}" class="text-sky-800 underline focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-600">{% translate "Two-step login" %}</a>
         <form method="post" action="{% url 'accounts:logout' %}">
@@ -29,7 +34,7 @@
       {% endif %}
     </nav>
   </header>
-  <main class="mx-auto max-w-3xl px-4 py-10">
+  <main class="mx-auto max-w-5xl px-4 py-10">
     {% if messages %}
     <div class="mx-auto mb-6 max-w-md space-y-2" role="status">
       {% for message in messages %}<p class="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900">{{ message }}</p>{% endfor %}

@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% load i18n %}
+{% block title %}{% translate "Today" %} · {% translate "Polis Student Platform" %}{% endblock %}
+{% block content %}
+<h1 class="text-2xl font-semibold tracking-tight">{% translate "Today" %}</h1>
+<p class="text-slate-600">{{ day|date:"l, j F Y" }}</p>
+{% if lessons %}
+<ul class="mt-4 space-y-3">
+  {% for lesson in lessons %}{% include "timetable/partials/lesson_row.html" %}{% endfor %}
+</ul>
+{% else %}
+<p class="mt-4 rounded-xl border border-slate-200 bg-white p-4 text-slate-700">{% translate "No lessons today." %}</p>
+{% endif %}
+<p class="mt-6 text-sm"><a href="{% url 'timetable:week' %}" class="text-sky-800 underline focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-600">{% translate "See the whole week" %}</a></p>
+{% endblock %}

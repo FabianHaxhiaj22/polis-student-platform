@@ -1,0 +1,9 @@
+{% load i18n %}
+<li class="rounded-xl border border-slate-200 bg-white p-3 shadow-sm">
+  <p class="text-sm font-semibold"><time datetime="{{ lesson.start|time:'H:i' }}">{{ lesson.start|time:"H:i" }}</time>–<time datetime="{{ lesson.end|time:'H:i' }}">{{ lesson.end|time:"H:i" }}</time></p>
+  <p class="font-medium">{{ lesson.course.code }} · {{ lesson.course.title }}</p>
+  <p class="text-sm text-slate-700">
+    <a href="{% url 'campus:room' lesson.room.pk %}" class="text-sky-800 underline focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-600">{% blocktranslate with code=lesson.room.code building=lesson.room.building.name %}Room {{ code }}, {{ building }}{% endblocktranslate %}</a>
+    · {{ lesson.course.professor.name }}{% if user.role == "professor" %} · {{ lesson.course.programme.name }}{% endif %}
+  </p>
+</li>

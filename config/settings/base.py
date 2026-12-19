@@ -34,6 +34,10 @@ INSTALLED_APPS = [
     "django_otp.plugins.otp_totp",
     "apps.accounts",
     "apps.core",
+    "apps.campus",
+    "apps.courses",
+    "apps.timetable",
+    "apps.grades",
 ]
 
 MIDDLEWARE = [

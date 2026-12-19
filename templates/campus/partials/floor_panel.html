@@ -1,0 +1,38 @@
+{% load i18n l10n %}
+<h2 class="text-lg font-semibold">{{ building.name }} · {% blocktranslate with n=floor %}Floor {{ n }}{% endblocktranslate %}</h2>
+{% if floors|length > 1 %}
+<nav class="mt-3 flex flex-wrap gap-2" aria-label="{% translate 'Floors' %}">
+  {% for f in floors %}
+  <a href="{% url 'campus:floor' building.pk f %}" hx-get="{% url 'campus:floor' building.pk f %}" hx-target="#floor-panel" hx-push-url="true"
+     class="rounded-lg border px-3 py-1 text-sm font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-600 {% if f == floor %}border-sky-800 bg-sky-800 text-white{% else %}border-slate-300 hover:bg-slate-100{% endif %}"
+     {% if f == floor %}aria-current="page"{% endif %}>{% blocktranslate with n=f %}Floor {{ n }}{% endblocktranslate %}</a>
+  {% endfor %}
+</nav>
+{% endif %}
+
+{% if current %}
+<section class="mt-4 rounded-xl border border-sky-200 bg-sky-50 p-4" aria-labelledby="room-heading">
+  <h3 id="room-heading" class="font-semibold">{% blocktranslate with code=current.code %}Room {{ code }}{% endblocktranslate %}</h3>
+  <p class="text-sm text-slate-700">{{ current.building.name }}, {% blocktranslate with n=current.floor %}floor {{ n }}{% endblocktranslate %} · {% blocktranslate with n=current.capacity %}{{ n }} seats{% endblocktranslate %}</p>
+  {% if current.map_x is None or current.map_y is None %}<p class="mt-1 text-sm text-slate-700">{% translate "This room has no pin on the map yet." %}</p>{% endif %}
+</section>
+{% endif %}
+
+<svg viewBox="0 0 100 100" class="mt-4 w-full max-w-xl rounded-xl border border-slate-300 bg-white" role="img" aria-label="{% blocktranslate with name=building.name n=floor %}Floor plan of {{ name }}, floor {{ n }}{% endblocktranslate %}">
+  <rect x="3" y="3" width="94" height="94" rx="2" class="fill-slate-50 stroke-slate-500" stroke-width="0.8"/>
+  <rect x="3" y="42" width="94" height="16" class="fill-slate-200 stroke-slate-300" stroke-width="0.4"/>
+  <text x="50" y="51" text-anchor="middle" class="fill-slate-600" font-size="3">{% translate "Corridor" %}</text>
+  {% for r in pinned %}
+  <a href="{% url 'campus:room' r.pk %}" class="focus:outline-none focus-visible:[&>circle]:stroke-sky-600"{% if current and r.pk == current.pk %} aria-current="location"{% endif %}>
+    <circle cx="{{ r.map_x|unlocalize }}" cy="{{ r.map_y|unlocalize }}" r="{% if current and r.pk == current.pk %}5.5{% else %}4{% endif %}" class="{% if current and r.pk == current.pk %}fill-rose-600 stroke-rose-900{% else %}fill-sky-700 stroke-sky-900{% endif %}" stroke-width="0.8"/>
+    <text x="{{ r.map_x|unlocalize }}" y="{{ r.map_y|unlocalize }}" dy="0.9" text-anchor="middle" class="fill-white" font-size="2.6" font-weight="700">{{ r.code }}</text>
+  </a>
+  {% endfor %}
+</svg>
+
+<h3 class="mt-4 font-semibold">{% translate "Rooms on this floor" %}</h3>
+<ul class="mt-2 grid gap-2 sm:grid-cols-2">
+  {% for r in rooms %}
+  <li><a href="{% url 'campus:room' r.pk %}" class="block rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm hover:bg-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-600"{% if current and r.pk == current.pk %} aria-current="location"{% endif %}><span class="font-medium">{{ r.code }}</span> · {% blocktranslate with n=r.capacity %}{{ n }} seats{% endblocktranslate %}{% if r.map_x is None or r.map_y is None %} · <span class="text-slate-600">{% translate "no pin yet" %}</span>{% endif %}</a></li>
+  {% endfor %}
+</ul>
