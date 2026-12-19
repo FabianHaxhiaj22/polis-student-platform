@@ -1,11 +1,17 @@
+import base64
+import re
+from io import StringIO
+
 import pytest
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.test import override_settings
+from django_otp.plugins.otp_totp.models import TOTPDevice
 
-from apps.accounts.models import Role, User
+from apps.accounts.models import RecoveryCode, Role, User
 from apps.core.audit import AuditAction
 from apps.core.models import AuditLog
+from tests.helpers import give_authenticator
 
 DEMO_PW = "demo-password-for-tests-only-91"  # gitleaks:allow
 
@@ -150,3 +156,101 @@ def test_reactivate_flag_turns_a_deactivated_account_back_on(
     entry = AuditLog.objects.get(action=AuditAction.USER_UPDATED, target_id=str(admin.pk))
     assert entry.before == {"is_active": False}
     assert entry.after["is_active"] is True
+
+
+def run_demo(*args: str) -> str:
+    out = StringIO()
+    call_command("create_demo_accounts", *args, stdout=out)
+    return out.getvalue()
+
+
+def device_of(email: str) -> TOTPDevice:
+    return TOTPDevice.objects.get(user__email=email, confirmed=True)
+
+
+def printed_secret(device: TOTPDevice) -> str:
+    return base64.b32encode(device.bin_key).decode().rstrip("=")
+
+
+@pytest.mark.django_db
+def test_professor_and_admin_get_mfa_printed_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DEMO_PASSWORD", DEMO_PW)
+    monkeypatch.delenv("DEMO_TOTP_SECRET", raising=False)
+
+    first = run_demo()
+
+    for email in ("professor@polis-demo.example", "admin@polis-demo.example"):
+        device = device_of(email)
+        assert printed_secret(device) in first
+        assert User.objects.get(email=email).mfa_enabled
+        assert RecoveryCode.objects.filter(user__email=email).count() == 10
+    assert not TOTPDevice.objects.filter(user__email="student@polis-demo.example").exists()
+    assert len(re.findall(r"\b[A-Z2-9]{5}-[A-Z2-9]{5}\b", first)) == 20
+    assert first.count("otpauth://") == 2
+    assert AuditLog.objects.filter(action=AuditAction.MFA_ENABLED).count() == 2
+    assert not AuditLog.objects.filter(action=AuditAction.MFA_RESET).exists()
+
+    key = device_of("professor@polis-demo.example").key
+    second = run_demo()
+
+    assert device_of("professor@polis-demo.example").key == key
+    assert "otpauth://" not in second
+    assert "--reset-mfa" in second
+
+
+@pytest.mark.django_db
+def test_reset_mfa_flag_replaces_the_authenticator(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DEMO_PASSWORD", DEMO_PW)
+    monkeypatch.delenv("DEMO_TOTP_SECRET", raising=False)
+    run_demo()
+    old = device_of("professor@polis-demo.example").key
+
+    output = run_demo("--reset-mfa")
+
+    device = device_of("professor@polis-demo.example")
+    assert device.key != old
+    assert printed_secret(device) in output
+    assert AuditLog.objects.filter(action=AuditAction.MFA_RESET).count() == 2
+
+
+@pytest.mark.django_db
+def test_demo_totp_secret_from_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    secret = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"  # gitleaks:allow
+    monkeypatch.setenv("DEMO_PASSWORD", DEMO_PW)
+    monkeypatch.setenv("DEMO_TOTP_SECRET", secret.lower())
+
+    run_demo()
+
+    assert printed_secret(device_of("professor@polis-demo.example")) == secret
+    assert printed_secret(device_of("admin@polis-demo.example")) == secret
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "secret",
+    ["not base32 !!", "JBSWY3DPEHPK3PXP", "JBSWY3DPEHPK3PX\u00eb" * 2, "A" * 72],
+)
+def test_refuses_a_bad_demo_totp_secret(monkeypatch: pytest.MonkeyPatch, secret: str) -> None:
+    monkeypatch.setenv("DEMO_PASSWORD", DEMO_PW)
+    monkeypatch.setenv("DEMO_TOTP_SECRET", secret)
+
+    with pytest.raises(CommandError, match="DEMO_TOTP_SECRET"):
+        run_demo()
+
+    assert not User.objects.exists()
+
+
+@pytest.mark.django_db
+def test_reset_mfa_flag_also_clears_a_students_two_step_login(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("DEMO_PASSWORD", DEMO_PW)
+    run_demo()
+    student = User.objects.get(email="student@polis-demo.example")
+    give_authenticator(student)  # a visitor switched it on with their own phone
+
+    run_demo("--reset-mfa")
+
+    student.refresh_from_db()
+    assert not student.mfa_enabled
+    assert not TOTPDevice.objects.filter(user=student).exists()

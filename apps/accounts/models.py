@@ -101,3 +101,24 @@ class User(AbstractBaseUser):
     @property
     def is_admin(self) -> bool:
         return self.role == Role.ADMIN
+
+
+class RecoveryCode(models.Model):
+    """A one-time code for logging in without the authenticator app (apps/accounts/mfa.py).
+
+    Only a SHA-256 hash is stored. The codes are random (50 bits), so a slow password hash
+    isn't needed; a used code keeps its row with `used_at` set.
+    """
+
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="recovery_codes")
+    code_hash = models.CharField(max_length=64)
+    used_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        constraints: ClassVar = [
+            models.UniqueConstraint(fields=["user", "code_hash"], name="unique_recovery_code"),
+        ]
+
+    def __str__(self) -> str:
+        return f"recovery code {self.pk} of user {self.user_id}"

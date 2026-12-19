@@ -61,11 +61,18 @@ def audit_lockout(
     """One LOCKOUT entry per lockout. Axes also sends this signal for every attempt refused
     during the lockout, which would flood the insert-only table."""
     target = _existing_user(username)
-    already_logged = AuditLog.objects.filter(
-        action=AuditAction.LOCKOUT,
-        target_id=str(target.pk) if target else "",
-        ip=client_ip(request),
-        created_at__gte=timezone.now() - settings.AXES_COOLOFF_TIME,
+    rows = AuditLog.objects.filter(target_id=str(target.pk) if target else "")
+    since = timezone.now() - settings.AXES_COOLOFF_TIME
+    if target is not None:  # an admin reset ends the lockout, so the next one is a new one
+        last_reset = (
+            rows.filter(action=AuditAction.MFA_RESET, target_type=target._meta.label_lower)
+            .order_by("-created_at")
+            .values_list("created_at", flat=True)
+            .first()
+        )
+        since = max(since, last_reset or since)
+    already_logged = rows.filter(
+        action=AuditAction.LOCKOUT, ip=client_ip(request), created_at__gt=since
     ).exists()
     if not already_logged:
         log_event(AuditAction.LOCKOUT, target=target, request=request)

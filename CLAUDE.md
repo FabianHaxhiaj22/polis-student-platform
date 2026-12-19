@@ -35,6 +35,8 @@ docker compose up -d db                         # local Postgres only (127.0.0.1
 uv run python manage.py migrate
 uv run python manage.py createsuperuser         # an admin-role account (email + name)
 DEMO_PASSWORD='<choose one>' uv run python manage.py create_demo_accounts  # student@, professor@, admin@polis-demo.example (DEMO_MODE only)
+uv run python manage.py create_demo_accounts --reset-mfa  # same env; new authenticators (printed once) for professor and admin
+uv run python manage.py reset_mfa <email>       # lost phone or locked out: reset two-step login, lift locks
 uv run python manage.py seed_demo               # synthetic demo data (safe to re-run)
 uv run python manage.py runserver
 

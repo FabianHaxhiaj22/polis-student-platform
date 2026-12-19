@@ -40,11 +40,12 @@ The campus map is a static floor-plan image per building or floor with clickable
 
 Self-hosting rules: one `docker compose up` starts everything; no CDNs or outside calls at runtime; no analytics or third-party login; runs on a plain Linux server (test on Fedora and an Ubuntu LTS VM). Free-tier limits change often: recheck Render, Neon and R2 at M8, when the demo is first deployed.
 
-## Data model (11 tables)
+## Data model (12 tables)
 
 | Table | Key fields | Notes |
 |---|---|---|
 | User | email, name, role (student/professor/admin), is_active, mfa_enabled, date_joined | Custom user model, created at M1 before the first migration |
+| RecoveryCode | user, code_hash, used_at | One-time MFA codes, stored hashed |
 | Building | name, map_image | One floor plan per building or floor |
 | Room | building, code (e.g. C1), floor, capacity, map_x, map_y | Pin position on the map |
 | Programme | name, faculty, year | E.g. Computer Science, year 2 |
@@ -64,7 +65,7 @@ Each ends in merged PRs to `dev` with tests, green CI and an automated review (`
 |---|---|---|
 | M0 | **Done 2026-12-19.** Kickoff: `/project-kickoff` (Django, public, MIT), Erdiona as collaborator, `main` + `dev` protected, CI skeleton, this file, `.env.example`, compose file | Empty app starts with `docker compose up`, CI green |
 | M1 | **Done 2026-12-19** (PR #2). Auth and roles: custom User, Argon2id, login/logout, password reset (console email), axes lockout, permission helper, AuditLog | Tests prove each role is blocked from the others' pages |
-| M2 | MFA: TOTP setup with QR, hashed recovery codes, required for professors and admins | A professor can't reach any page without MFA |
+| M2 | **Done 2026-12-19** (PR #5 and the recovery-codes PR). MFA: TOTP setup with QR, hashed recovery codes, required for professors and admins | A professor can't reach any page without MFA |
 | M3 | Data model and seed: all tables, `CourseSource` adapter, `seed_demo` | `seed_demo` runs twice without duplicates |
 | M4 | Today, timetable, map | A seeded student sees only their own lessons |
 | M5 | Courses, materials, announcements, storage with signed URLs | A non-enrolled student gets 403 on a material link |

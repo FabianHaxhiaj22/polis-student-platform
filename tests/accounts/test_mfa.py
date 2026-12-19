@@ -83,8 +83,8 @@ def test_right_setup_code_turns_mfa_on_and_verifies_the_session(client: Client) 
 
     response = client.post(f"{SETUP}?next={PROFESSOR_HOME}", {"code": current_code(device)})
 
-    assert response.status_code == 302
-    assert response["Location"] == PROFESSOR_HOME
+    assert response.status_code == 200  # the recovery codes, shown once
+    assert response.context["next"] == PROFESSOR_HOME
     device.refresh_from_db()
     professor.refresh_from_db()
     assert device.confirmed and professor.mfa_enabled
