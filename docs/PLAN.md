@@ -38,7 +38,7 @@ The campus map is a static floor-plan image per building or floor with clickable
 | Email | Console or a free SMTP account | University SMTP server |
 | Backups | None (fake data) | Nightly `pg_dump` + file volume to a university backup server |
 
-Self-hosting rules: one `docker compose up` starts everything; no CDNs or outside calls at runtime; no analytics or third-party login; runs on a plain Linux server (test on Fedora and an Ubuntu LTS VM). Free-tier limits change often: recheck Render, Neon and R2 at M0.
+Self-hosting rules: one `docker compose up` starts everything; no CDNs or outside calls at runtime; no analytics or third-party login; runs on a plain Linux server (test on Fedora and an Ubuntu LTS VM). Free-tier limits change often: recheck Render, Neon and R2 at M8, when the demo is first deployed.
 
 ## Data model (11 tables)
 
@@ -62,7 +62,7 @@ Each ends in a merged PR to `dev` with tests and green CI; `dev` is merged into 
 
 | # | Milestone | Done when |
 |---|---|---|
-| M0 | Kickoff: `/project-kickoff` (Django, public, MIT), Erdiona as collaborator, `main` + `dev` protected, CI skeleton, this file, `.env.example`, compose file | Empty app deploys to Render, starts with `docker compose up`, CI green |
+| M0 | **Done 2026-12-19.** Kickoff: `/project-kickoff` (Django, public, MIT), Erdiona as collaborator, `main` + `dev` protected, CI skeleton, this file, `.env.example`, compose file | Empty app starts with `docker compose up`, CI green |
 | M1 | Auth and roles: custom User, Argon2id, login/logout, password reset (console email), axes lockout, permission helper, AuditLog | Tests prove each role is blocked from the others' pages |
 | M2 | MFA: TOTP setup with QR, hashed recovery codes, required for professors and admins | A professor can't reach any page without MFA |
 | M3 | Data model and seed: all tables, `CourseSource` adapter, `seed_demo` | `seed_demo` runs twice without duplicates |
@@ -70,7 +70,7 @@ Each ends in a merged PR to `dev` with tests and green CI; `dev` is merged into 
 | M5 | Courses, materials, announcements, storage with signed URLs | A non-enrolled student gets 403 on a material link |
 | M6 | Grades: entry, view, audit with old/new value | All IDOR tests fail safely |
 | M7 | Staff pages: users, rooms, timetable, audit log viewer with filters | Every staff page is in the access matrix and admin-only |
-| M8 | Security hardening: CSP and headers, OWASP checklist, scans in CI, ZAP baseline on the live demo | `docs/SECURITY.md` lists every check and its result |
+| M8 | Demo deploy and security hardening: deploy the demo to Render (Neon Postgres, R2 files; recheck the free tiers first, they change often), CSP and headers, OWASP checklist, scans in CI, ZAP baseline on the live demo | The demo runs on Render with synthetic data, and `docs/SECURITY.md` lists every check and its result |
 | M9 | Polish: responsive pass, optional Albanian/English toggle, README with screenshots and demo video, demo accounts page, `deploy/INSTALL.md` | INSTALL.md tested from scratch on a clean Linux machine with no internet after images are pulled |
 | M10 | Pitch: slides, 5-minute live demo script, rehearsal, meeting | Pitch delivered |
 
@@ -111,4 +111,5 @@ Work is tracked in GitHub Issues with one GitHub milestone per M-step; each issu
 - 2026-12-19 (M0): Settings split into base/dev/test/production; everything environment-specific comes from env vars via django-environ (it parses the `DATABASE_URL` that Render, Neon and our compose file provide).
 - 2026-12-19 (M0): The first commit went straight to `main` (then `dev` was branched from it) before branch protection was switched on, because no second reviewer existed yet. Every later change goes through a PR.
 - 2026-12-19 (M0): Admin bypass of branch protection stays on until Erdiona is a collaborator; then it is switched off ("enforce admins").
+- 2026-12-19 (M0): Render deploy moved from M0 to M8, the first milestone that needs a live demo (the ZAP baseline runs against it). The free tiers of Render, Neon and R2 are rechecked then. M0 is done without it.
 - 2026-12-19 (M0): HSTS starts at 1 hour (raise after HTTPS is confirmed on the real host). HSTS preload stays off and its check (security.W021) is silenced: preloading commits the whole domain, so it is the university's call.
