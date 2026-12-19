@@ -12,6 +12,10 @@ from .base import *  # noqa: F403
 from .base import STORAGES, env
 
 DEBUG = False
+# Fail closed: a production install is real unless DEMO_MODE=True is set on purpose
+# (local docker compose and the Render demo set it). Demo mode shows the DEMO badge and allows
+# `create_demo_accounts`; `check --deploy` warns while it is on (apps/core/checks.py).
+DEMO_MODE = env.bool("DEMO_MODE", default=False)
 
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 SECURE_SSL_REDIRECT = env.bool("DJANGO_SECURE_SSL_REDIRECT", default=True)

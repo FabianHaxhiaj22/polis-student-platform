@@ -67,7 +67,7 @@ Expected status of a GET for each user kind. Source of truth: `tests/security/te
 
 ### Audit log
 - Append-only `AuditLog`: actor, action, target, before, after, IP, time. Refused three ways: the model's `save`/`delete`, the queryset's `update`/`delete` (so `bulk_update` too), and a Postgres trigger that rejects `UPDATE`/`DELETE` even from raw SQL. There is no admin site. Users with audit entries can't be deleted (deactivate them instead).
-- Implemented in M1: login, logout, failed login, lockout (once per lockout, not per refused attempt), password reset requested, password reset completed. Failed logins record the matching account (if any), never the typed text.
+- Implemented in M1: login, logout, failed login, lockout (once per lockout, not per refused attempt), password reset requested, password reset completed, demo account created/updated (`create_demo_accounts`). Failed logins record the matching account (if any), never the typed text.
 - Logged: login success/failure, lockouts, MFA enable/disable/reset, password reset, grade create/edit, role change, user create/deactivate, file upload/delete.
 - Never logs passwords, TOTP codes, recovery codes or session ids.
 
@@ -112,7 +112,7 @@ Map each category of the current OWASP Top 10 (check https://owasp.org/Top10/ fo
 | Security Misconfiguration | `check --deploy`, headers, CSP, DEBUG off | settings | | |
 | Vulnerable Components | pip-audit, Dependabot | CI | | |
 | Identification & Authentication Failures | axes lockout, MFA, session rotation | `apps/accounts/` | auth tests | |
-| Software & Data Integrity Failures | Pinned deps (`uv.lock`), protected branches, reviewed PRs | | | |
+| Software & Data Integrity Failures | Pinned deps (`uv.lock`), protected branches (PR + CI required, no force-push, no admin bypass), automated `/code-review` and `/security-review` before each merge | | | |
 | Logging & Monitoring Failures | Audit log, login failure logging | `apps/core/audit.py` | audit tests | |
 | SSRF / other | No server-side fetching of user-supplied URLs | | | |
 
@@ -123,4 +123,6 @@ Map each category of the current OWASP Top 10 (check https://owasp.org/Top10/ fo
 - Single-professor courses in v1; co-teaching permissions are not designed yet.
 - Password-reset requests aren't throttled yet, and with a real SMTP server the response for a known email can be measurably slower (the email is sent during the request). Planned for M8: throttle reset requests per IP and email, and send mail outside the request.
 - Failed logins write one audit row each, so a scripted attacker can grow the insert-only table. Planned for M8 with request throttling at the proxy.
+- `DEMO_MODE` defaults to off in production settings, but local `docker compose` turns it on so the stack starts as a demo. A real install that uses compose must set `DEMO_MODE=False` (INSTALL.md at M9). While it is on, every page shows the DEMO badge and `check --deploy` warns (`core.W001`). The documented `create_demo_accounts` command line puts the demo password in shell history; acceptable for a demo-only password, revisit at M9.
+- Code review is automated (`/code-review`, `/security-review`) because neither maintainer reads code. GitHub doesn't enforce it: with 0 required approvals, anyone with Write access can merge a PR once CI is green. The safeguard is the written process in CLAUDE.md plus the review-summary comment on every PR.
 - The audit trigger can be dropped by the database role that owns the table. On-premises, run the app as a role that doesn't own the tables (documented at M9 in `deploy/INSTALL.md`). `TRUNCATE` isn't blocked, so test databases can be flushed.

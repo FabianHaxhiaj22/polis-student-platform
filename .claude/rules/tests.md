@@ -21,6 +21,6 @@ paths:
 - Cover GET and POST (editing someone else's grade must fail and must not write an AuditLog row).
 
 ## Rules
-- Never weaken, skip, `xfail` or delete a security test to get CI green. If a test is wrong, explain why in the PR and get the other person's approval.
+- Never weaken, skip, `xfail` or delete a security test to get CI green. If a test really is wrong: explain why in the PR, have `/security-review` judge the test change itself, record the reasoning in the PR's review-summary comment and in `docs/SECURITY.md` "Known limitations", and only then ask Fabian for an explicit OK. Fabian doesn't read code, so the written reasoning is the safeguard.
 - Tests use factories, not `seed_demo`, and never real-looking personal data.
 - Keep tests fast: no network, no sleeping. Freeze time with `time_machine` or `freezegun` for "today" logic.
