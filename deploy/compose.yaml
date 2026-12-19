@@ -42,6 +42,18 @@ services:
       DJANGO_CSRF_TRUSTED_ORIGINS: ${DJANGO_CSRF_TRUSTED_ORIGINS:-http://localhost:8000}
       # Local compose serves plain HTTP. Behind Caddy/Nginx with HTTPS, set this to True.
       DJANGO_SECURE_SSL_REDIRECT: ${DJANGO_SECURE_SSL_REDIRECT:-False}
+      # Reverse proxies in front of the app (0 here; 1 behind Caddy/Nginx). Drives client IPs
+      # for lockouts and the audit log, so set it correctly or IPs can be faked.
+      DJANGO_PROXY_COUNT: ${DJANGO_PROXY_COUNT:-0}
+      # Email goes to the container log by default (`docker compose logs app`).
+      # For a real install, set the SMTP backend and DJANGO_EMAIL_* in .env.
+      DJANGO_EMAIL_BACKEND: ${DJANGO_EMAIL_BACKEND:-django.core.mail.backends.console.EmailBackend}
+      DJANGO_EMAIL_HOST: ${DJANGO_EMAIL_HOST:-localhost}
+      DJANGO_EMAIL_PORT: ${DJANGO_EMAIL_PORT:-587}
+      DJANGO_EMAIL_HOST_USER: ${DJANGO_EMAIL_HOST_USER:-}
+      DJANGO_EMAIL_HOST_PASSWORD: ${DJANGO_EMAIL_HOST_PASSWORD:-}
+      DJANGO_EMAIL_USE_TLS: ${DJANGO_EMAIL_USE_TLS:-True}
+      DJANGO_DEFAULT_FROM_EMAIL: ${DJANGO_DEFAULT_FROM_EMAIL:-noreply@polis-demo.example}
       DEMO_MODE: ${DEMO_MODE:-True}
       DJANGO_LOG_LEVEL: ${DJANGO_LOG_LEVEL:-INFO}
       GUNICORN_WORKERS: ${GUNICORN_WORKERS:-3}

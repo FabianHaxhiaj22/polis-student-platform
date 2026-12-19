@@ -33,6 +33,7 @@ cp .env.example .env                            # first time only, then edit val
 uv run pre-commit install                       # first time only: ruff + gitleaks on commit
 docker compose up -d db                         # local Postgres only (127.0.0.1:5432)
 uv run python manage.py migrate
+uv run python manage.py createsuperuser         # an admin-role account (email + name)
 uv run python manage.py seed_demo               # synthetic demo data (safe to re-run)
 uv run python manage.py runserver
 

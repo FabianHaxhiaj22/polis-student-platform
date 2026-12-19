@@ -44,7 +44,7 @@ Self-hosting rules: one `docker compose up` starts everything; no CDNs or outsid
 
 | Table | Key fields | Notes |
 |---|---|---|
-| User | email, name, role (student/professor/admin), is_active, mfa_enabled | Custom user model, created at M1 before the first migration |
+| User | email, name, role (student/professor/admin), is_active, mfa_enabled, date_joined | Custom user model, created at M1 before the first migration |
 | Building | name, map_image | One floor plan per building or floor |
 | Room | building, code (e.g. C1), floor, capacity, map_x, map_y | Pin position on the map |
 | Programme | name, faculty, year | E.g. Computer Science, year 2 |
@@ -112,4 +112,6 @@ Work is tracked in GitHub Issues with one GitHub milestone per M-step; each issu
 - 2026-12-19 (M0): The first commit went straight to `main` (then `dev` was branched from it) before branch protection was switched on, because no second reviewer existed yet. Every later change goes through a PR.
 - 2026-12-19 (M0): Admin bypass of branch protection stays on until Erdiona is a collaborator; then it is switched off ("enforce admins").
 - 2026-12-19 (M0): Render deploy moved from M0 to M8, the first milestone that needs a live demo (the ZAP baseline runs against it). The free tiers of Render, Neon and R2 are rechecked then. M0 is done without it.
+- 2026-12-19 (M1): The User model has no `is_staff`/`is_superuser` (no `PermissionsMixin`) and there is no Django admin site: `role` is the only source of authority, so there is one thing to check and test. `createsuperuser` makes an admin-role account. It also has `date_joined`, which the table above didn't list.
+- 2026-12-19 (M1): AuditLog's `actor` uses `PROTECT`: users are deactivated, never deleted, because `SET_NULL` would rewrite audit rows.
 - 2026-12-19 (M0): HSTS starts at 1 hour (raise after HTTPS is confirmed on the real host). HSTS preload stays off and its check (security.W021) is silenced: preloading commits the whole domain, so it is the university's call.

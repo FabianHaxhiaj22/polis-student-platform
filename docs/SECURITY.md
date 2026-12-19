@@ -26,7 +26,8 @@ Email the maintainers privately (addresses in the README) or open a GitHub priva
 
 ### Authentication
 - Passwords hashed with Argon2id (`PASSWORD_HASHERS` puts `Argon2PasswordHasher` first). Minimum length 12, checked against Django's common-password list. No composition rules.
-- django-axes: lock account+IP after 5 failed logins for 15 minutes. Login errors never reveal whether an account exists.
+- django-axes: lock email+IP after 5 failed logins for 15 minutes (HTTP 429, generic page); a successful login resets the count. Emails are compared case-insensitively. Login errors never reveal whether an account exists or is inactive.
+- Client IPs (lockouts and audit log) come from `apps/core/client_ip.py`. With `DJANGO_PROXY_COUNT=0` it uses `REMOTE_ADDR` and ignores `X-Forwarded-For`. With N proxies, each appending one entry, it takes the N-th entry from the right; anything further left was written by the client and is never trusted. If there are fewer than N entries it records no IP rather than guessing. Check the count against the real proxy chain on each host (Caddy/Nginx: 1; Render: confirm at M8).
 - Password reset links are single-use and expire (Django's token generator, `PASSWORD_RESET_TIMEOUT` = 1 hour). The reset form gives the same response for unknown emails.
 
 ### MFA
@@ -36,15 +37,37 @@ Email the maintainers privately (addresses in the README) or open a GitHub priva
 
 ### Sessions and cookies
 - Server-side Django sessions. `SESSION_COOKIE_SECURE`, `SESSION_COOKIE_HTTPONLY`, `SESSION_COOKIE_SAMESITE="Lax"`, `CSRF_COOKIE_SECURE`.
-- Session key rotated on login (Django default) and on privilege change. Idle timeout 30 minutes.
+- Session key rotated on login (Django default) and on privilege change. Idle timeout 30 minutes (`SESSION_COOKIE_AGE` with `SESSION_SAVE_EVERY_REQUEST`), and sessions end when the browser closes.
 
 ### Authorization (RBAC + ownership)
 - Three roles: student, professor, admin. One permission helper in `apps/core/permissions.py`; no role checks elsewhere.
 - Deny by default. Every queryset scoped to the requester; objects fetched with `get_object_or_404` on the scoped queryset.
 - Proven by the access-matrix test (every URL x six user types) and IDOR tests. CI fails if a URL has no matrix row.
+- Policies: `@public_view`, `@login_required_view`, `@role_required(...)` / `RoleRequiredMixin`. Anonymous users are redirected to login (302); a signed-in user with the wrong role gets 403.
+- `DenyByDefaultMiddleware` re-checks every view's policy before it runs, and returns 403 for any view without one, even for admins. So a class-based view whose mixin doesn't run (wrong base order, overridden `dispatch`) still can't be reached. `RoleRequiredMixin` also refuses, at import time, to be placed after `View`.
+- There is no Django admin site and no `is_staff`/`is_superuser`: the `role` field is the only source of authority.
+
+### Access matrix
+
+Expected status of a GET for each user kind. Source of truth: `tests/security/test_access_matrix.py`; keep this table in step with it. 302 for anonymous users always means "redirect to login". "Other student" and "other professor" matter once objects have owners (M3 onwards).
+
+| URL | Anonymous | Student | Other student | Professor | Other professor | Admin |
+|---|---|---|---|---|---|---|
+| `/health/` | 200 | 200 | 200 | 200 | 200 | 200 |
+| `/` (to own dashboard) | 302 | 302 | 302 | 302 | 302 | 302 |
+| `/student/` | 302 | 200 | 200 | 403 | 403 | 403 |
+| `/professor/` | 302 | 403 | 403 | 200 | 200 | 403 |
+| `/staff/` | 302 | 403 | 403 | 403 | 403 | 200 |
+| `/accounts/login/` | 200 | 302 | 302 | 302 | 302 | 302 |
+| `/accounts/logout/` (POST only) | 405 | 405 | 405 | 405 | 405 | 405 |
+| `/accounts/password-reset/` | 200 | 200 | 200 | 200 | 200 | 200 |
+| `/accounts/password-reset/sent/` | 200 | 200 | 200 | 200 | 200 | 200 |
+| `/accounts/password-reset/<uid>/<token>/` | 200 | 200 | 200 | 200 | 200 | 200 |
+| `/accounts/password-reset/complete/` | 200 | 200 | 200 | 200 | 200 | 200 |
 
 ### Audit log
-- Append-only `AuditLog`: actor, action, target, before, after, IP, time. Model refuses update/delete; no admin edit permission.
+- Append-only `AuditLog`: actor, action, target, before, after, IP, time. Refused three ways: the model's `save`/`delete`, the queryset's `update`/`delete` (so `bulk_update` too), and a Postgres trigger that rejects `UPDATE`/`DELETE` even from raw SQL. There is no admin site. Users with audit entries can't be deleted (deactivate them instead).
+- Implemented in M1: login, logout, failed login, lockout (once per lockout, not per refused attempt), password reset requested, password reset completed. Failed logins record the matching account (if any), never the typed text.
 - Logged: login success/failure, lockouts, MFA enable/disable/reset, password reset, grade create/edit, role change, user create/deactivate, file upload/delete.
 - Never logs passwords, TOTP codes, recovery codes or session ids.
 
@@ -98,3 +121,6 @@ Map each category of the current OWASP Top 10 (check https://owasp.org/Top10/ fo
 - Free demo hosting is outside Albania and is used only with synthetic data.
 - No penetration test by an independent party yet.
 - Single-professor courses in v1; co-teaching permissions are not designed yet.
+- Password-reset requests aren't throttled yet, and with a real SMTP server the response for a known email can be measurably slower (the email is sent during the request). Planned for M8: throttle reset requests per IP and email, and send mail outside the request.
+- Failed logins write one audit row each, so a scripted attacker can grow the insert-only table. Planned for M8 with request throttling at the proxy.
+- The audit trigger can be dropped by the database role that owns the table. On-premises, run the app as a role that doesn't own the tables (documented at M9 in `deploy/INSTALL.md`). `TRUNCATE` isn't blocked, so test databases can be flushed.
