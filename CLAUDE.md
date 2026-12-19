@@ -125,7 +125,7 @@ Ruff, `manage.py check --deploy`, `makemigrations --check`, pytest on a Postgres
 
 ## Git workflow (two people)
 
-- `main` = what the university sees, deployed. `dev` = integration. Both protected: no direct pushes, PR + 1 approval from the other person + green CI.
+- `main` = what the university sees, deployed. `dev` = integration. Both protected: no direct pushes, PR required, all 4 CI checks green and up to date, no force-push, no deletion, no admin bypass. No human approval is required (see "Review and merge").
 - One branch per task off `dev`: `feat/m4-timetable`, `fix/login-lockout`, `docs/install-guide`, `chore/deps`.
 - Conventional commit messages: `feat(grades): add professor grade entry`. Imperative, under 72 characters for the subject.
 - Keep PRs small (about 400 changed lines or less). The PR description says what changed, why, how it was tested, and the access-matrix rows added.
@@ -134,7 +134,21 @@ Ruff, `manage.py check --deploy`, `makemigrations --check`, pytest on a Postgres
 - Never force-push a shared branch. Never rewrite history on `dev` or `main`.
 - **No AI attribution anywhere**: no `Co-Authored-By` trailers, no "Generated with" lines, no "made with AI" in commits, PRs, code comments or docs. (`.claude/settings.json` turns off Claude Code's default attribution.)
 
-Owners (reviewer is the other person): Fabian owns auth, MFA, RBAC, audit log and hardening. Erdiona owns timetable, rooms and map, and the staff pages. Courses, materials and grades are split per feature. See `docs/PLAN.md`.
+Owners: Fabian owns auth, MFA, RBAC, audit log and hardening. Erdiona owns timetable, rooms and map, and the staff pages. Courses, materials and grades are split per feature. See `docs/PLAN.md`.
+
+## Review and merge (automated review, no human code review)
+
+Neither Fabian nor Erdiona reads code, so automated review replaces human approval. Before merging **any** PR:
+
+1. CI is green on the PR's latest commit.
+2. Run `/code-review <PR number>` and `/security-review` (with the PR branch checked out).
+3. Post one PR comment summarising both reviews: each finding, its severity, and the outcome (fixed in which commit, deferred to which milestone and why, or not a problem and why).
+4. Fix every high-severity finding (`/code-review` "important" or security-relevant, `/security-review` HIGH) with a regression test, push, and wait for CI to be green again. Lower-severity findings are fixed or recorded with a reason (SECURITY.md "Known limitations" for security ones).
+5. Merge with a merge commit (`gh pr merge <n> --merge`), never squash or rebase. Keep `dev`; delete only the feature branch if asked.
+
+Never merge with a high-severity finding open, a red or pending check, or an unposted review summary. If a fix would weaken a security rule or a security test, stop and ask Fabian.
+
+Erdiona's role is **manual user testing in the browser**: when a milestone's PRs are on `dev`, she tests the milestone with the demo accounts (local `docker compose up`, later the demo site) against its "done when" line. Problems become GitHub issues. `dev` is merged into `main` only after her test passes.
 
 ## Definition of done
 
@@ -146,7 +160,8 @@ A task is done only when all of these are true:
 - [ ] No secrets, real data or outside runtime calls were added (gitleaks clean).
 - [ ] `docker compose up` still starts the whole stack.
 - [ ] Docs updated if behaviour, commands or setup changed (this file, `docs/`, `.env.example`).
-- [ ] PR opened to `dev`, CI green, description complete. Don't merge your own PR.
+- [ ] PR opened to `dev`, CI green, description complete.
+- [ ] `/code-review` and `/security-review` run, summary posted as a PR comment, high-severity findings fixed, then merged with a merge commit.
 - [ ] Vault note updated if Fabian asked ("update my vault note").
 
 ## How to work in this repo

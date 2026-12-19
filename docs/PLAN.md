@@ -58,12 +58,12 @@ Self-hosting rules: one `docker compose up` starts everything; no CDNs or outsid
 
 ## Milestones
 
-Each ends in a merged PR to `dev` with tests and green CI; `dev` is merged into `main` with a merge commit.
+Each ends in merged PRs to `dev` with tests, green CI and an automated review (`/code-review` + `/security-review`, summary posted on the PR, high-severity findings fixed). Erdiona then tests the milestone in the browser, and after that `dev` is merged into `main` with a merge commit.
 
 | # | Milestone | Done when |
 |---|---|---|
 | M0 | **Done 2026-12-19.** Kickoff: `/project-kickoff` (Django, public, MIT), Erdiona as collaborator, `main` + `dev` protected, CI skeleton, this file, `.env.example`, compose file | Empty app starts with `docker compose up`, CI green |
-| M1 | Auth and roles: custom User, Argon2id, login/logout, password reset (console email), axes lockout, permission helper, AuditLog | Tests prove each role is blocked from the others' pages |
+| M1 | **Done 2026-12-19** (PR #2). Auth and roles: custom User, Argon2id, login/logout, password reset (console email), axes lockout, permission helper, AuditLog | Tests prove each role is blocked from the others' pages |
 | M2 | MFA: TOTP setup with QR, hashed recovery codes, required for professors and admins | A professor can't reach any page without MFA |
 | M3 | Data model and seed: all tables, `CourseSource` adapter, `seed_demo` | `seed_demo` runs twice without duplicates |
 | M4 | Today, timetable, map | A seeded student sees only their own lessons |
@@ -78,12 +78,14 @@ Each ends in a merged PR to `dev` with tests and green CI; `dev` is merged into 
 
 Split by feature, not layer, so each person owns whole pages from database to template.
 
-| Area | Owner | Reviewer |
-|---|---|---|
-| Auth, MFA, RBAC, audit log, hardening (M1, M2, M8) | Fabian | Erdiona |
-| Timetable, rooms and map, staff pages (M4, M7) | Erdiona | Fabian |
-| Courses, materials, grades (M5, M6) | Split per feature | The other one |
-| Data model and seed (M3) | Together, one session | Both |
+| Area | Owner |
+|---|---|
+| Auth, MFA, RBAC, audit log, hardening (M1, M2, M8) | Fabian |
+| Timetable, rooms and map, staff pages (M4, M7) | Erdiona |
+| Courses, materials, grades (M5, M6) | Split per feature |
+| Data model and seed (M3) | Together, one session |
+
+Code review is automated (see CLAUDE.md, "Review and merge"): `/code-review` and `/security-review` on every PR, a summary comment, high-severity fixes, then a merge commit. Erdiona does manual user testing of every milestone in the browser before `dev` goes to `main`.
 
 Work is tracked in GitHub Issues with one GitHub milestone per M-step; each issue has a "done when" line.
 
@@ -114,4 +116,6 @@ Work is tracked in GitHub Issues with one GitHub milestone per M-step; each issu
 - 2026-12-19 (M0): Render deploy moved from M0 to M8, the first milestone that needs a live demo (the ZAP baseline runs against it). The free tiers of Render, Neon and R2 are rechecked then. M0 is done without it.
 - 2026-12-19 (M1): The User model has no `is_staff`/`is_superuser` (no `PermissionsMixin`) and there is no Django admin site: `role` is the only source of authority, so there is one thing to check and test. `createsuperuser` makes an admin-role account. It also has `date_joined`, which the table above didn't list.
 - 2026-12-19 (M1): AuditLog's `actor` uses `PROTECT`: users are deactivated, never deleted, because `SET_NULL` would rewrite audit rows.
+- 2026-12-19 (M1): Human code review replaced by automated review, because neither of us reads code. Branch protection now requires 0 approvals but still a PR, all CI checks, no force-push, no deletion and no admin bypass. Before each merge: `/code-review`, `/security-review`, a summary PR comment, high-severity fixes. Erdiona tests each milestone in the browser.
+- 2026-12-19 (M1): Client IPs come from our own resolver (N-th `X-Forwarded-For` entry from the right for N proxies) instead of django-ipware, whose strict mode returned no IP behind a single proxy (found by the automated review of PR #2).
 - 2026-12-19 (M0): HSTS starts at 1 hour (raise after HTTPS is confirmed on the real host). HSTS preload stays off and its check (security.W021) is silenced: preloading commits the whole domain, so it is the university's call.
