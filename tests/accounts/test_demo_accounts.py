@@ -11,6 +11,7 @@ from django_otp.plugins.otp_totp.models import TOTPDevice
 from apps.accounts.models import RecoveryCode, Role, User
 from apps.core.audit import AuditAction
 from apps.core.models import AuditLog
+from tests.helpers import give_authenticator
 
 DEMO_PW = "demo-password-for-tests-only-91"  # gitleaks:allow
 
@@ -225,7 +226,10 @@ def test_demo_totp_secret_from_the_environment(monkeypatch: pytest.MonkeyPatch) 
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("secret", ["not base32 !!", "JBSWY3DPEHPK3PXP"])
+@pytest.mark.parametrize(
+    "secret",
+    ["not base32 !!", "JBSWY3DPEHPK3PXP", "JBSWY3DPEHPK3PX\u00eb" * 2, "A" * 72],
+)
 def test_refuses_a_bad_demo_totp_secret(monkeypatch: pytest.MonkeyPatch, secret: str) -> None:
     monkeypatch.setenv("DEMO_PASSWORD", DEMO_PW)
     monkeypatch.setenv("DEMO_TOTP_SECRET", secret)
@@ -234,3 +238,19 @@ def test_refuses_a_bad_demo_totp_secret(monkeypatch: pytest.MonkeyPatch, secret:
         run_demo()
 
     assert not User.objects.exists()
+
+
+@pytest.mark.django_db
+def test_reset_mfa_flag_also_clears_a_students_two_step_login(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("DEMO_PASSWORD", DEMO_PW)
+    run_demo()
+    student = User.objects.get(email="student@polis-demo.example")
+    give_authenticator(student)  # a visitor switched it on with their own phone
+
+    run_demo("--reset-mfa")
+
+    student.refresh_from_db()
+    assert not student.mfa_enabled
+    assert not TOTPDevice.objects.filter(user=student).exists()

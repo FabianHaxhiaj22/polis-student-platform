@@ -4,8 +4,10 @@ codes and lifts both the MFA lock and the password lockout."""
 from io import StringIO
 
 import pytest
+from django.conf import LazySettings
 from django.core.management import CommandError, call_command
-from django.test import Client
+from django.http import HttpResponse
+from django.test import Client, RequestFactory
 from django.urls import reverse
 from django_otp.plugins.otp_totp.models import TOTPDevice
 
@@ -29,7 +31,7 @@ def admin_client() -> tuple[Client, User]:
     return client, admin
 
 
-def reset(client: Client, email: str, confirm: str = "RESET"):
+def reset(client: Client, email: str, confirm: str = "RESET") -> HttpResponse:
     return client.post(RESET, {"email": email, "confirm": confirm})
 
 
@@ -79,7 +81,9 @@ def test_reset_user_must_set_up_again_even_in_an_open_session() -> None:
 
 
 @pytest.mark.django_db
-def test_reset_lifts_the_mfa_lock_and_the_next_lock_starts_short_again(settings) -> None:
+def test_reset_lifts_the_mfa_lock_and_the_next_lock_starts_short_again(
+    settings: LazySettings,
+) -> None:
     professor, device = locked_professor()
     log_event(AuditAction.MFA_LOCKED, actor=professor, target=professor)
     assert mfa.locked_until(device) is not None
@@ -108,6 +112,24 @@ def test_reset_lifts_the_password_lockout() -> None:
     reset(client, professor.email)
 
     assert theirs.post(LOGIN, right).status_code == 302
+
+
+@pytest.mark.django_db
+def test_a_password_lockout_after_a_reset_is_audited_again() -> None:
+    professor = ProfessorFactory()
+    theirs = Client()
+    wrong = {"username": professor.email, "password": "wrong-password"}
+    lockouts = AuditLog.objects.filter(action=str(AuditAction.LOCKOUT), target_id=str(professor.pk))
+    for _ in range(6):
+        theirs.post(LOGIN, wrong)
+    assert lockouts.count() == 1
+    client, _admin = admin_client()
+    reset(client, professor.email)
+
+    for _ in range(6):
+        theirs.post(LOGIN, wrong)
+
+    assert lockouts.count() == 2
 
 
 @pytest.mark.django_db
@@ -180,7 +202,7 @@ def test_only_admins_can_post_and_csrf_is_required() -> None:
 
 
 @pytest.mark.django_db
-def test_a_code_checked_while_the_device_is_reset_does_not_crash(rf) -> None:
+def test_a_code_checked_while_the_device_is_reset_does_not_crash(rf: RequestFactory) -> None:
     professor = ProfessorFactory()
     device = give_authenticator(professor)
     code = current_code(device)

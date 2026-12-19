@@ -15,7 +15,6 @@ to opt in on purpose before this command does anything.
 """
 
 import base64
-import binascii
 import getpass
 import os
 from typing import Any
@@ -53,6 +52,7 @@ def os_user() -> str:
 
 
 MIN_SECRET_BYTES = 16  # 128 bits
+MAX_SECRET_BYTES = 40  # TOTPDevice.key holds 80 hex characters
 
 
 def _demo_key() -> str | None:
@@ -62,10 +62,12 @@ def _demo_key() -> str | None:
         return None
     try:
         raw = base64.b32decode(secret + "=" * (-len(secret) % 8))
-    except binascii.Error as error:
+    except ValueError as error:  # binascii.Error, or non-ASCII input
         raise CommandError("DEMO_TOTP_SECRET is not valid base32.") from error
     if len(raw) < MIN_SECRET_BYTES:
         raise CommandError("DEMO_TOTP_SECRET is too short: use at least 26 base32 characters.")
+    if len(raw) > MAX_SECRET_BYTES:
+        raise CommandError("DEMO_TOTP_SECRET is too long: use at most 64 base32 characters.")
     return raw.hex()
 
 
@@ -85,7 +87,7 @@ class Command(BaseCommand):
         parser.add_argument(
             "--reset-mfa",
             action="store_true",
-            help="Replace the professor's and admin's authenticator and recovery codes.",
+            help="Replace the professor's and admin's authenticator; switch the student's off.",
         )
 
     def handle(self, *args: Any, **options: Any) -> None:
@@ -145,11 +147,19 @@ class Command(BaseCommand):
                     )
                     state = "updated"
                 self.stdout.write(f"{state}: {email} ({role.label})")
+                # The student is only reset if a visitor switched two-step login on.
+                reset = (
+                    options["reset_mfa"]
+                    and state == "updated"
+                    and (
+                        role in MFA_REQUIRED_ROLES or TOTPDevice.objects.filter(user=user).exists()
+                    )
+                )
+                if reset:
+                    reset_mfa(user, actor=None, via="cli", extra=source)
                 if role not in MFA_REQUIRED_ROLES:
                     continue
-                if options["reset_mfa"] and state == "updated":
-                    reset_mfa(user, actor=None, via="cli", extra=source)
-                elif confirmed_device(user) is not None:
+                if not reset and confirmed_device(user) is not None:
                     self.stdout.write("  two-step login already set up (--reset-mfa replaces it)")
                     continue
                 device = enroll_device(user, key)
