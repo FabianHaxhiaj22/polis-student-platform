@@ -4,6 +4,11 @@
 {% block content %}
 <section class="rounded-2xl border border-slate-200 bg-white p-8 shadow-sm" data-dashboard="professor">
   <h1 class="text-2xl font-semibold tracking-tight">{% translate "Professor dashboard" %}</h1>
-  <p class="mt-2 text-slate-600">{% blocktranslate with name=user.name %}Welcome, {{ name }}. This page is a placeholder; features arrive in later milestones.{% endblocktranslate %}</p>
+  <p class="mt-2 text-slate-600">{% blocktranslate with name=user.name %}Welcome, {{ name }}.{% endblocktranslate %}</p>
+  <ul class="mt-4 space-y-2">
+    <li><a href="{% url 'timetable:today' %}" class="text-sky-800 underline focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-600">{% translate "Classes I teach today" %}</a></li>
+    <li><a href="{% url 'timetable:week' %}" class="text-sky-800 underline focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-600">{% translate "Weekly timetable" %}</a></li>
+    <li><a href="{% url 'campus:map' %}" class="text-sky-800 underline focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-600">{% translate "Campus map" %}</a></li>
+  </ul>
 </section>
 {% endblock %}

@@ -1,10 +1,15 @@
 """Weekly teaching slots. Times are local wall-clock times (Europe/Tirane), not UTC."""
 
-from typing import ClassVar
+from datetime import date
+from typing import ClassVar, Self
 
+from django.contrib.auth.base_user import AbstractBaseUser
+from django.contrib.auth.models import AnonymousUser
 from django.core.exceptions import ValidationError
 from django.db import models
 from django.utils.translation import gettext_lazy as _
+
+from apps.accounts.models import Role
 
 
 class Weekday(models.IntegerChoices):
@@ -19,6 +24,26 @@ class Weekday(models.IntegerChoices):
     SUNDAY = 6, _("Sunday")
 
 
+class TimetableSlotQuerySet(models.QuerySet["TimetableSlot"]):
+    def visible_to(self, user: AbstractBaseUser | AnonymousUser) -> Self:
+        """The lessons this user may see: a student's own courses, a professor's own teaching.
+
+        Anyone else (admins, anonymous) gets nothing: use this for every user-facing list."""
+        if not user.is_authenticated:
+            return self.none()
+        if user.role == Role.STUDENT:
+            return self.filter(course__enrolments__student=user)
+        if user.role == Role.PROFESSOR:
+            return self.filter(course__professor=user)
+        return self.none()
+
+    def on_date(self, day: date) -> Self:
+        return self.filter(weekday=day.weekday(), valid_from__lte=day, valid_to__gte=day)
+
+    def for_display(self) -> Self:
+        return self.select_related("course__professor", "course__programme", "room__building")
+
+
 class TimetableSlot(models.Model):
     course = models.ForeignKey("courses.Course", on_delete=models.PROTECT, related_name="slots")
     room = models.ForeignKey("campus.Room", on_delete=models.PROTECT, related_name="slots")
@@ -27,6 +52,8 @@ class TimetableSlot(models.Model):
     end = models.TimeField(_("end"))
     valid_from = models.DateField(_("valid from"))
     valid_to = models.DateField(_("valid to"))
+
+    objects = TimetableSlotQuerySet.as_manager()
 
     class Meta:
         indexes: ClassVar = [models.Index(fields=["weekday", "start"], name="slot_weekday_start")]

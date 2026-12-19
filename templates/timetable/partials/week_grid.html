@@ -1,0 +1,21 @@
+{% load i18n %}
+<nav class="flex items-center justify-between gap-2" aria-label="{% translate 'Week' %}">
+  <a href="{% url 'timetable:week' %}?start={{ previous_week|date:'Y-m-d' }}" hx-get="{% url 'timetable:week' %}?start={{ previous_week|date:'Y-m-d' }}" hx-target="#week-grid" hx-push-url="true" class="rounded-lg border border-slate-300 px-3 py-1 text-sm font-medium hover:bg-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-600">← {% translate "Previous week" %}</a>
+  <p class="text-center text-sm font-semibold">{% blocktranslate with d=monday|date:"j F Y" %}Week of {{ d }}{% endblocktranslate %}</p>
+  <a href="{% url 'timetable:week' %}?start={{ next_week|date:'Y-m-d' }}" hx-get="{% url 'timetable:week' %}?start={{ next_week|date:'Y-m-d' }}" hx-target="#week-grid" hx-push-url="true" class="rounded-lg border border-slate-300 px-3 py-1 text-sm font-medium hover:bg-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-600">{% translate "Next week" %} →</a>
+</nav>
+{% if not is_current_week %}<p class="mt-2 text-center text-sm"><a href="{% url 'timetable:week' %}" hx-get="{% url 'timetable:week' %}" hx-target="#week-grid" hx-push-url="true" class="text-sky-800 underline focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-600">{% translate "Back to this week" %}</a></p>{% endif %}
+<div class="mt-4 grid gap-4 md:grid-cols-5">
+  {% for entry in days %}
+  <section aria-labelledby="day-{{ entry.day|date:'Y-m-d' }}" class="{% if entry.day == today %}rounded-xl ring-2 ring-sky-600 ring-offset-2{% endif %}">
+    <h2 id="day-{{ entry.day|date:'Y-m-d' }}" class="text-sm font-semibold uppercase tracking-wide text-slate-700">{{ entry.day|date:"l j M" }}</h2>
+    {% if entry.lessons %}
+    <ul class="mt-2 space-y-2">
+      {% for lesson in entry.lessons %}{% include "timetable/partials/lesson_row.html" %}{% endfor %}
+    </ul>
+    {% else %}
+    <p class="mt-2 text-sm text-slate-600">{% translate "No lessons." %}</p>
+    {% endif %}
+  </section>
+  {% endfor %}
+</div>

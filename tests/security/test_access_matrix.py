@@ -21,15 +21,40 @@ from django.urls import URLPattern, URLResolver, get_resolver, reverse
 from apps.accounts.models import Role
 from apps.core.permissions import get_access_policy
 from tests.conftest import USER_KINDS
-from tests.factories import StudentFactory
+from tests.factories import RoomFactory, StudentFactory
 from tests.helpers import give_authenticator
 
 ANON, STU, OSTU, PROF, OPROF, ADM = USER_KINDS
+
+# Kwargs that name a database object are written as "<room>" etc. and filled in per test.
+ROOM_ID = "<room>"
+BUILDING_ID = "<building>"
+FLOOR_NO = "<floor>"
+OBJECT_KWARGS = {ROOM_ID, BUILDING_ID, FLOOR_NO}
 
 RESET_TOKEN_KWARGS = {"uidb64": "MQ", "token": "invalid-token"}
 
 # url name -> (kwargs, {user kind: expected status})
 MATRIX: dict[str, tuple[dict[str, str], dict[str, int]]] = {
+    # Today and week: students and professors only (an admin edits timetables in M7).
+    "timetable:today": (
+        {},
+        {ANON: 302, STU: 200, OSTU: 200, PROF: 200, OPROF: 200, ADM: 403},
+    ),
+    "timetable:week": (
+        {},
+        {ANON: 302, STU: 200, OSTU: 200, PROF: 200, OPROF: 200, ADM: 403},
+    ),
+    # Campus map: rooms are campus data, open to every signed-in user.
+    "campus:map": ({}, {ANON: 302, STU: 200, OSTU: 200, PROF: 200, OPROF: 200, ADM: 200}),
+    "campus:floor": (
+        {"pk": BUILDING_ID, "floor": FLOOR_NO},
+        {ANON: 302, STU: 200, OSTU: 200, PROF: 200, OPROF: 200, ADM: 200},
+    ),
+    "campus:room": (
+        {"pk": ROOM_ID},
+        {ANON: 302, STU: 200, OSTU: 200, PROF: 200, OPROF: 200, ADM: 200},
+    ),
     "core:health": ({}, {ANON: 200, STU: 200, OSTU: 200, PROF: 200, OPROF: 200, ADM: 200}),
     "core:home": ({}, {ANON: 302, STU: 302, OSTU: 302, PROF: 302, OPROF: 302, ADM: 302}),
     "core:student_dashboard": (
@@ -95,6 +120,16 @@ CASES = [
 ]
 
 
+@pytest.fixture
+def object_kwargs(db: None) -> dict[str, int]:
+    room = RoomFactory(floor=1)
+    return {ROOM_ID: room.pk, BUILDING_ID: room.building_id, FLOOR_NO: room.floor}
+
+
+def url_for(url_name: str, kwargs: dict[str, str], objects: dict[str, int]) -> str:
+    return reverse(url_name, kwargs={k: objects.get(v, v) for k, v in kwargs.items()})
+
+
 def _named_patterns(
     patterns: list[URLPattern | URLResolver], namespace: str = ""
 ) -> Iterator[tuple[str, URLPattern]]:
@@ -114,8 +149,9 @@ def test_access_matrix(
     kwargs: dict[str, str],
     kind: str,
     expected: int,
+    object_kwargs: dict[str, int],
 ) -> None:
-    url = reverse(url_name, kwargs=kwargs)
+    url = url_for(url_name, kwargs, object_kwargs)
     response = client_for(kind).get(url)
 
     assert response.status_code == expected, f"{kind} GET {url}"
@@ -176,10 +212,12 @@ GATED = [name for name in MATRIX if name not in MFA_OPEN]
 @pytest.mark.parametrize("role", [Role.PROFESSOR, Role.ADMIN])
 @pytest.mark.parametrize("url_name", GATED)
 @pytest.mark.django_db
-def test_staff_without_mfa_setup_reach_no_page(client: Client, role: Role, url_name: str) -> None:
+def test_staff_without_mfa_setup_reach_no_page(
+    client: Client, role: Role, url_name: str, object_kwargs: dict[str, int]
+) -> None:
     client.force_login(StudentFactory(role=role))  # password step only, MFA never set up
 
-    response = client.get(reverse(url_name, kwargs=MATRIX[url_name][0]))
+    response = client.get(url_for(url_name, MATRIX[url_name][0], object_kwargs))
 
     assert response.status_code == 302, url_name
     assert response["Location"].startswith(reverse("accounts:mfa_setup"))
@@ -189,13 +227,13 @@ def test_staff_without_mfa_setup_reach_no_page(client: Client, role: Role, url_n
 @pytest.mark.parametrize("url_name", GATED)
 @pytest.mark.django_db
 def test_users_with_mfa_but_no_code_this_session_reach_no_page(
-    client: Client, role: Role, url_name: str
+    client: Client, role: Role, url_name: str, object_kwargs: dict[str, int]
 ) -> None:
     user = StudentFactory(role=role)
     give_authenticator(user)  # a student who switched MFA on is held to it too
     client.force_login(user)
 
-    response = client.get(reverse(url_name, kwargs=MATRIX[url_name][0]))
+    response = client.get(url_for(url_name, MATRIX[url_name][0], object_kwargs))
 
     assert response.status_code == 302, url_name
     assert response["Location"].startswith(reverse("accounts:mfa_verify"))
