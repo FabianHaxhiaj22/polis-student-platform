@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 # Production image: Django + Gunicorn. Used by deploy/compose.yaml, Render and on-premises.
 
-FROM python:3.12-slim AS builder
+FROM python:3.15-slim AS builder
 COPY --from=ghcr.io/astral-sh/uv:0.14.0 /uv /bin/uv
 ENV UV_COMPILE_BYTECODE=1 \
     UV_LINK_MODE=copy \
@@ -24,7 +24,7 @@ RUN DJANGO_SECRET_KEY=collectstatic-build-step-only \
     /app/.venv/bin/python manage.py collectstatic --noinput
 
 
-FROM python:3.12-slim
+FROM python:3.15-slim
 RUN groupadd --system --gid 10001 app \
     && useradd --system --uid 10001 --gid app --home-dir /app --shell /usr/sbin/nologin app
 WORKDIR /app
